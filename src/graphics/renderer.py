@@ -184,3 +184,59 @@ def render_scene(controls):
             draw_highlight()
 
         glPopMatrix()
+
+
+def draw_pointer(pointer_xy, width, height):
+    if pointer_xy is None:
+        return
+
+    x, y = pointer_xy
+
+    if not (0 <= x < 1 and 0 <= y < 1):
+        return
+
+    x = x * width
+    y = y * height
+
+    # Save graphics settings
+    glPushAttrib(GL_ALL_ATTRIB_BITS)
+
+    glDisable(GL_LIGHTING)
+    glDisable(GL_DEPTH_TEST)
+
+    # Switch to 2D projection
+    glMatrixMode(GL_PROJECTION)
+    glPushMatrix()
+    glLoadIdentity()
+
+    glOrtho(0, width, height, 0, -1, 1)
+
+    glMatrixMode(GL_MODELVIEW)
+    glPushMatrix()
+    glLoadIdentity()
+
+    glColor3f(1, 1, 1)
+    glLineWidth(2.0)
+
+    size = 10
+
+    # Draw crosshair
+    glBegin(GL_LINES)
+
+    glVertex2f(x - size, y)
+    glVertex2f(x + size, y)
+
+    glVertex2f(x, y - size)
+    glVertex2f(x, y + size)
+
+    glEnd()
+
+    # Restore original 3D matrices
+    glPopMatrix()
+
+    glMatrixMode(GL_PROJECTION)
+    glPopMatrix()
+
+    glMatrixMode(GL_MODELVIEW)
+
+    glPopAttrib()

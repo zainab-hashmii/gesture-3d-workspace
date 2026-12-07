@@ -1,3 +1,5 @@
+import numpy as np
+
 from OpenGL.GL import *
 from OpenGL.GLU import *
 
@@ -23,9 +25,19 @@ def draw_cube():
         (3, 7, 6, 2)
     ]
 
+    normals = [
+        (0, 0, -1),
+        (0, 0, 1),
+        (-1, 0, 0),
+        (1, 0, 0),
+        (0, -1, 0),
+        (0, 1, 0)
+    ]
+
     glBegin(GL_QUADS)
 
-    for face in faces:
+    for face, normal in zip(faces, normals):
+        glNormal3fv(normal)
         for vertex in face:
             glVertex3fv(vertices[vertex])
 
@@ -35,14 +47,20 @@ def draw_cube():
 def draw_sphere():
     quadric = gluNewQuadric()
 
-    gluSphere(
-        quadric,
-        0.5,     # radius
-        32,      # divisions around the sphere
-        32       # divisions from top to bottom
-    )
+    gluQuadricNormals(quadric, GLU_SMOOTH)
+
+    gluSphere(quadric, 0.5, 32, 32)
 
     gluDeleteQuadric(quadric)
+
+
+def calculate_normal(v1, v2, v3):
+    a = np.array(v2) - np.array(v1)
+    b = np.array(v3) - np.array(v1)
+
+    normal = np.cross(a, b)
+
+    return normal / np.linalg.norm(normal)
 
 
 def draw_pyramid():
@@ -61,17 +79,26 @@ def draw_pyramid():
         (3, 4, 0)
     ]
 
-    # Draw the four triangular sides
     glBegin(GL_TRIANGLES)
 
     for face in faces:
+        normal = calculate_normal(
+            vertices[face[0]],
+            vertices[face[1]],
+            vertices[face[2]]
+        )
+
+        glNormal3fv(normal)
+
         for vertex in face:
             glVertex3fv(vertices[vertex])
 
     glEnd()
 
-    # Draw the square base
+    # Square base
     glBegin(GL_QUADS)
+
+    glNormal3f(0, -1, 0)
 
     for vertex in (0, 1, 2, 3):
         glVertex3fv(vertices[vertex])
