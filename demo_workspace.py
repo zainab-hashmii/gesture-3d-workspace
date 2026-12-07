@@ -1,13 +1,22 @@
 import pygame
-from pygame.locals import DOUBLEBUF, OPENGL
 
+from pygame.locals import DOUBLEBUF, OPENGL
 from OpenGL.GL import *
-from OpenGL.GLU import *
 
 from src.scene_object import SceneObject
 from src.object_manipulation import ObjectManipulator
 
-from src.graphics.renderer import render_scene
+from src.graphics.picking import pick_at_screen_xy
+
+from src.graphics.renderer import (
+    initialize_graphics,
+    render_scene
+)
+
+from src.graphics.camera import (
+    setup_projection,
+    apply_camera
+)
 
 
 def main():
@@ -28,35 +37,24 @@ def main():
         "Intelligent 3D Workspace"
     )
 
-    # Background color
-    glClearColor(0.08, 0.10, 0.15, 1.0)
+    initialize_graphics()
+    setup_projection(width, height)
 
-    # Enable depth testing
-    glEnable(GL_DEPTH_TEST)
-
-    # Configure viewport
-    glViewport(0, 0, width, height)
-
-    # Configure perspective projection
-    glMatrixMode(GL_PROJECTION)
-    glLoadIdentity()
-    gluPerspective(45, width / height, 0.1, 100.0)
-
-    glMatrixMode(GL_MODELVIEW)
-
-    clock = pygame.time.Clock()
-    running = True
-
+    # Create scene objects
     cube = SceneObject(
-        "cube-1", "cube", position=(-2, 0, 0)
+        "cube-1", "cube",
+        position=(-2, 0, 0),
+        rotation=(10, 25, 0)
     )
 
     sphere = SceneObject(
-        "sphere-1", "sphere", position=(0, 0, 0)
+        "sphere-1", "sphere",
+        position=(0, 0, 0)
     )
 
     pyramid = SceneObject(
-        "pyramid-1", "pyramid", position=(2, 0, 0)
+        "pyramid-1", "pyramid",
+        position=(2, 0, 0)
     )
 
     controls = ObjectManipulator([
@@ -65,7 +63,9 @@ def main():
         pyramid
     ])
 
-    # Main render loop
+    clock = pygame.time.Clock()
+    running = True
+
     while running:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -75,7 +75,7 @@ def main():
                 if event.key == pygame.K_ESCAPE:
                     running = False
 
-                # Object selection
+                # Selection
                 elif event.key == pygame.K_1:
                     controls.select("cube-1")
 
@@ -125,27 +125,37 @@ def main():
                 elif event.key == pygame.K_t:
                     controls.reset_all()
 
-        # Clear previous frame
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                if event.button == 1:
+                    mouse_x, mouse_y = event.pos
+
+                    # Ensure the camera matrix is current
+                    apply_camera()
+
+                    picked_id = pick_at_screen_xy(
+                        mouse_x,
+                        mouse_y,
+                        controls
+                    )
+
+                    controls.select(picked_id)
+
+                    print("Picked:", picked_id)
+
+        if not running:
+            break
+
         glClear(
             GL_COLOR_BUFFER_BIT |
             GL_DEPTH_BUFFER_BIT
         )
 
-        glLoadIdentity()
-
-        # Position the camera
-        gluLookAt(
-            0, 4, 13,  # camera position
-            0, 0, 0,   # point the camera looks at
-            0, 1, 0    # up direction
-        )
+        apply_camera()
 
         render_scene(controls)
 
-        # Display the frame
         pygame.display.flip()
 
-        # Limit to 60 FPS
         clock.tick(60)
 
     pygame.quit()
