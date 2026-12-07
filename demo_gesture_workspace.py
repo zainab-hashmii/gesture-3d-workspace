@@ -34,6 +34,13 @@ from src.graphics.camera import (
     apply_camera
 )
 
+# Part 4: HCI (feedback, sliders, keyboard fallback, privacy indicator)
+from src.hci_logic import (
+    CAMERA_OFF, CAMERA_ON, CAMERA_UNAVAILABLE,
+    FeedbackLog, SensitivityPanel, SLIDER_KEYS, keyboard_action
+)
+from src.hci_ui import Hud
+
 
 def camera_worker(results, stop_event):
     try:
@@ -83,6 +90,41 @@ def camera_worker(results, stop_event):
 
 
 
+PREVIEW_WINDOW = "Hand Tracking Preview"
+
+
+def open_preview_window():
+    cv2.namedWindow(PREVIEW_WINDOW, cv2.WINDOW_NORMAL)
+    cv2.resizeWindow(PREVIEW_WINDOW, 640, 480)
+    cv2.moveWindow(PREVIEW_WINDOW, 50, 50)
+
+
+def close_preview_window():
+    try:
+        cv2.destroyWindow(PREVIEW_WINDOW)
+    except cv2.error:
+        pass
+
+
+def start_camera():
+    """Start a fresh camera thread with its own queue and stop flag."""
+    results = queue.Queue()
+    stop_event = threading.Event()
+    thread = threading.Thread(
+        target=camera_worker,
+        args=(results, stop_event),
+        daemon=True
+    )
+    thread.start()
+    return results, stop_event, thread
+
+
+def stop_camera(stop_event, thread):
+    """Release the webcam (this is what makes 'camera off' real)."""
+    stop_event.set()
+    thread.join(timeout=3)
+
+
 def main():
     pygame.init()
 
@@ -103,21 +145,7 @@ def main():
 
     initialize_graphics()
     setup_projection(width, height)
-
-    cv2.namedWindow(
-        "Hand Tracking Preview",
-        cv2.WINDOW_NORMAL
-    )
-
-    cv2.resizeWindow(
-        "Hand Tracking Preview",
-        640, 480
-    )
-
-    cv2.moveWindow(
-        "Hand Tracking Preview",
-        50, 50
-    )    
+    open_preview_window()
 
     # Create scene objects
     cube = SceneObject(
@@ -152,21 +180,16 @@ def main():
         )
     )
 
+    # Part 4 interface pieces
+    hud = Hud()
+    feedback = FeedbackLog()
+    panel = SensitivityPanel(controls)
+    show_help = True
+
     # Communication between camera and graphics
-    results = queue.Queue()
-    stop_event = threading.Event()
-
-    camera_thread = threading.Thread(
-        target=camera_worker,
-        args=(results, stop_event),
-        daemon=True
-    )
-
-    camera_thread.start()
-
+    results, stop_event, camera_thread = start_camera()
+    camera_status = CAMERA_ON
     last_result_time = time.monotonic()
-    camera_active = True
-
 
     clock = pygame.time.Clock()
     running = True
@@ -174,68 +197,55 @@ def main():
     pointer_xy = None
 
     while running:
+        now = time.monotonic()
+
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
 
-            if event.type == pygame.KEYDOWN:
+            elif event.type == pygame.KEYDOWN:
+                key = pygame.key.name(event.key)
+
                 if event.key == pygame.K_ESCAPE:
                     running = False
 
-                # Selection
-                elif event.key == pygame.K_1:
-                    controls.select("cube-1")
+                elif key == "h":
+                    show_help = not show_help
 
-                elif event.key == pygame.K_2:
-                    controls.select("sphere-1")
+                elif key == "c":
+                    # Privacy control: really stop / restart the webcam
+                    if camera_status == CAMERA_ON:
+                        stop_camera(stop_event, camera_thread)
+                        adapter.clear()
+                        close_preview_window()
+                        pointer_xy = None
+                        camera_status = CAMERA_OFF
+                        feedback.say("Camera turned off. Use keyboard and mouse.", "applied", now)
+                    else:
+                        open_preview_window()
+                        results, stop_event, camera_thread = start_camera()
+                        last_result_time = now
+                        camera_status = CAMERA_ON
+                        feedback.say("Starting camera...", "applied", now)
 
-                elif event.key == pygame.K_3:
-                    controls.select("pyramid-1")
+                elif key in SLIDER_KEYS:
+                    index, step = SLIDER_KEYS[key]
+                    panel.nudge(index, step)
+                    value = panel.sliders[index].value
+                    feedback.say(
+                        f"{panel.sliders[index].name.capitalize()} sensitivity x{value:.2f}",
+                        "applied", now
+                    )
 
-                # Translation
-                elif event.key == pygame.K_LEFT:
-                    controls.translate((-0.2, 0, 0))
+                else:
+                    # Keyboard fallback (select, move, rotate, scale, reset)
+                    feedback.record(keyboard_action(key, controls), now)
 
-                elif event.key == pygame.K_RIGHT:
-                    controls.translate((0.2, 0, 0))
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                mouse_x, mouse_y = event.pos
 
-                elif event.key == pygame.K_UP:
-                    controls.translate((0, 0.2, 0))
-
-                elif event.key == pygame.K_DOWN:
-                    controls.translate((0, -0.2, 0))
-
-                # Rotation
-                elif event.key == pygame.K_a:
-                    controls.rotate((0, -10, 0))
-
-                elif event.key == pygame.K_d:
-                    controls.rotate((0, 10, 0))
-
-                elif event.key == pygame.K_w:
-                    controls.rotate((10, 0, 0))
-
-                elif event.key == pygame.K_s:
-                    controls.rotate((-10, 0, 0))
-
-                # Scaling
-                elif event.key == pygame.K_EQUALS:
-                    controls.scale(0.1)
-
-                elif event.key == pygame.K_MINUS:
-                    controls.scale(-0.1)
-
-                # Reset
-                elif event.key == pygame.K_r:
-                    controls.reset_selected()
-
-                elif event.key == pygame.K_t:
-                    controls.reset_all()
-
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                if event.button == 1:
-                    mouse_x, mouse_y = event.pos
-
+                # A click on a slider must not pick an object
+                if not panel.mouse_down(mouse_x, mouse_y):
                     # Ensure the camera matrix is current
                     apply_camera()
 
@@ -245,9 +255,13 @@ def main():
                         controls
                     )
 
-                    controls.select(picked_id)
+                    feedback.record(controls.select(picked_id), now)
 
-                    print("Picked:", picked_id)
+            elif event.type == pygame.MOUSEMOTION:
+                panel.mouse_move(event.pos[0])
+
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                panel.mouse_up()
 
         if not running:
             break
@@ -260,7 +274,7 @@ def main():
         apply_camera()
 
         # Process fresh hand tracking results
-        while True:
+        while camera_status == CAMERA_ON:
             try:
                 message_type, data = results.get_nowait()
             except queue.Empty:
@@ -269,24 +283,24 @@ def main():
             if message_type == "gesture":
                 last_result_time = time.monotonic()
                 pointer_xy = data.pointer_xy
-                adapter.update(data)
+                feedback.record(adapter.update(data), now)
 
             elif message_type == "preview":
-                cv2.imshow("Hand Tracking Preview", data)
+                cv2.imshow(PREVIEW_WINDOW, data)
 
-            elif message_type == "error":
-                print("Camera error:", data)
+            elif message_type in ("error", "stopped"):
+                if message_type == "error":
+                    print("Camera error:", data)
                 adapter.clear()
-                camera_active = False
                 pointer_xy = None
-
-            elif message_type == "stopped":
-                adapter.clear()
-                camera_active = False
-                pointer_xy = None
+                camera_status = CAMERA_UNAVAILABLE
+                feedback.say(
+                    "Camera unavailable. Keyboard and mouse still work.",
+                    "limited", now
+                )
 
         # Clear pending gestures if tracking stops
-        if camera_active:
+        if camera_status == CAMERA_ON:
             if time.monotonic() - last_result_time > 0.5:
                 adapter.clear()
                 pointer_xy = None
@@ -294,12 +308,19 @@ def main():
         # Render updated objects
         render_scene(controls)
         draw_pointer(pointer_xy, width, height)
+        hud.draw(
+            width, height,
+            camera_status=camera_status,
+            selected_id=controls.selected_id,
+            panel=panel,
+            message=feedback.current(now),
+            show_help=show_help
+        )
         pygame.display.flip()
         cv2.waitKey(1)
         clock.tick(60)
 
-    stop_event.set()
-    camera_thread.join(timeout=3)
+    stop_camera(stop_event, camera_thread)
     adapter.clear()
 
     cv2.destroyAllWindows()
