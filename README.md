@@ -210,3 +210,236 @@ A renderer and final UI can consume the same result without changing either demo
 - Try an unavailable camera index, then repeat with a working one. Exit with
   Q, Esc, and the window close button in separate runs. Confirm the camera
   can be reopened immediately.
+
+
+---
+
+## 3D Workspace & Graphics
+
+Juwairiya Haroon · CMS 505494
+
+### Overview
+
+The graphics module provides a real-time 3D workspace using OpenGL and Pygame. It displays three basic 3D objects: a cube, sphere and pyramid.
+
+The module uses the existing object manipulation system to render translation, rotation and scaling. Users can select objects through keyboard, mouse or hand gestures in the integration demo.
+
+### Setup
+
+Use Python 3.12. From the repository root, run:
+
+```powershell
+python -m pip install -r requirements-graphics.txt
+```
+
+Run the standalone graphics demo:
+
+```powershell
+python demo_workspace.py
+```
+
+This demo does not require a webcam.
+
+### Implemented Features
+
+- OpenGL workspace and real-time rendering
+- Cube, sphere and pyramid geometry
+- Perspective projection
+- Front-facing camera
+- Ambient and diffuse lighting
+- Surface normals and smooth shading
+- Depth testing and double buffering
+- Ground grid and coordinate orientation indicator
+- Selected object highlighting
+- Ray casting-based object picking
+- Integration with the existing transformation module
+- Keyboard and mouse controls
+
+### Module Structure
+
+| File | Purpose |
+|---|---|
+| src/graphics/shapes.py | Shape geometry and surface normals |
+| src/graphics/camera.py | Camera positioning and perspective projection |
+| src/graphics/renderer.py | Rendering, lighting, grid, axes, highlighting and virtual pointer |
+| src/graphics/picking.py | Ray casting and object intersection calculations |
+| demo_workspace.py | Standalone graphics demo |
+| demo_gesture_workspace.py | Experimental hand gesture integration demo |
+| requirements-graphics.txt | Graphics dependencies |
+| tests/test_picking.py | Automated object picking tests |
+
+### Keyboard and Mouse Controls
+
+| Input | Action |
+|---|---|
+| 1 | Select cube |
+| 2 | Select sphere |
+| 3 | Select pyramid |
+| Left mouse click | Select object |
+| Click empty space | Clear selection |
+| Arrow keys | Move selected object |
+| W / S | Rotate around X-axis |
+| A / D | Rotate around Y-axis |
+| = | Increase size |
+| - | Decrease size |
+| R | Reset selected object |
+| T | Reset all objects |
+| Esc | Exit application |
+
+### Computer Graphics Concepts
+
+The cube and pyramid are constructed using manually defined vertices and faces. The sphere is generated using GLU.
+
+Surface normals are used to calculate lighting. Cube normals are defined manually, pyramid normals are calculated using cross products, and sphere normals are generated using GLU.
+
+Perspective projection provides a realistic view of the 3D scene. Depth testing ensures that objects closer to the camera correctly hide objects behind them.
+
+The grid provides a spatial reference, while the coordinate indicator shows the orientation of the X, Y and Z axes.
+
+### Transformation Integration
+
+The renderer uses the existing SceneObject and ObjectManipulator classes.
+
+Each object's model matrix is applied using:
+
+```python
+glMultMatrixf(obj.opengl_matrix())
+```
+
+The renderer does not maintain separate transformation values. It displays the latest object position, rotation and scale calculated by the manipulation module.
+
+Selected objects are identified using controls.selected_id and highlighted with a yellow bounding box.
+
+### Object Picking
+
+Object picking is implemented using ray casting.
+
+Screen coordinates are converted into a 3D ray using gluUnProject. The ray is transformed into each object's local coordinate system using its inverse model matrix.
+
+Intersection calculations determine whether the ray hits a cube, sphere or pyramid. If multiple objects are intersected, the nearest object is selected.
+
+The picking functions return an object ID or None when no object is intersected.
+
+Available functions:
+
+```python
+pick_at_screen_xy(x, y, controls)
+
+pick_at_preview_xy(pointer_xy, controls)
+```
+
+The second function accepts normalized webcam coordinates and allows integration with the hand tracking module.
+
+## Experimental Hand Gesture Integration
+
+A separate integration demo connects the graphics, hand tracking and object manipulation modules.
+
+This demo is intended to verify compatibility between the three modules before final HCI integration.
+
+### Setup and Execution
+
+Install both graphics and tracking dependencies:
+
+```powershell
+python -m pip install -r requirements-graphics.txt
+python -m pip install -r requirements-tracking.txt
+```
+
+Ensure that the MediaPipe hand tracking model has been downloaded using the instructions in the Hand Tracking section of this README.
+
+Run:
+
+```powershell
+python demo_gesture_workspace.py
+```
+
+The application opens a 3D workspace and a separate webcam preview.
+
+### Integration Architecture
+
+The integration follows this sequence:
+
+Webcam
+-> HandTrackingSession
+-> HandGestureAdapter
+-> GestureMapper
+-> ObjectManipulator
+-> OpenGL Renderer
+
+Webcam capture and gesture recognition run on a separate worker thread.
+
+Tracking results are transferred through a queue to the main application thread, where object transformations, picking and rendering are performed.
+
+The webcam session is requested to stop when the application closes.
+
+### Gesture Controls
+
+| Gesture | Action |
+|---|---|
+| Point | Select object |
+| Pinch and move | Translate selected object |
+| Fist and move | Rotate selected object |
+| Spread | Resize selected object |
+| Two extended fingers | Reset selected object |
+
+A virtual crosshair displays the detected pointing position in the 3D workspace.
+
+Keyboard and mouse controls remain available during gesture interaction.
+
+### Current Integration Status
+
+The following features have been manually verified:
+
+- Webcam and graphics workspace operate together.
+- Gesture-based translation works.
+- Gesture-based rotation works.
+- Gesture-based scaling works.
+- Gesture-based reset works.
+- Gesture-based selection works but requires usability improvements.
+- Virtual fingertip cursor assists with object selection.
+
+### Known Limitations
+
+- Pointing currently selects a target when the gesture is activated. Moving the pointer during the same hold does not continuously select new targets.
+- Gesture-based selection requires accurate fingertip positioning.
+- Webcam preview and 3D workspace are separate windows.
+- Gesture translation is limited to horizontal and vertical movement.
+- No physics or collision detection is implemented.
+- The ground grid is only a visual reference.
+- Gesture sensitivity controls are not yet available in the interface.
+
+### Recommendations for Final HCI Integration
+
+- Combine the webcam preview and 3D workspace into a single interface.
+- Add real-time gesture recognition feedback.
+- Add adjustable gesture sensitivity.
+- Improve pointing through dwell-based selection.
+- Add hover highlighting and selection confirmation feedback.
+- Improve cursor smoothness.
+- Provide a visible webcam status indicator and camera controls.
+- Perform usability testing after complete integration.
+
+These improvements should be coordinated with the respective module owners during final integration.
+
+### Testing
+
+Run all automated tests:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+The graphics picking tests cover:
+
+- Cube intersection
+- Sphere intersection
+- Pyramid intersection
+- Missed intersections
+- Translated object picking
+- Nearest-object selection
+
+Manual testing covers graphics rendering, lighting, highlighting, keyboard and mouse controls, transformations and live gesture integration.
+
+### Scope
+
+The graphics module and preliminary gesture integration demo are implemented. Final HCI controls, usability improvements and the integrated user interface are handled in the final integration stage.
