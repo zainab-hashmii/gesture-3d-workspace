@@ -4,6 +4,12 @@ from pygame.locals import DOUBLEBUF, OPENGL
 from OpenGL.GL import *
 from OpenGL.GLU import *
 
+from src.graphics.shapes import (
+    draw_cube,
+    draw_sphere,
+    draw_pyramid
+)
+
 
 def main():
     pygame.init()
@@ -66,6 +72,33 @@ def main():
             0, 0, 0,   # point the camera looks at
             0, 1, 0    # up direction
         )
+
+        # Cube on the left
+        glPushMatrix()
+
+        glTranslatef(-2.0, 0.0, 0.0)
+        glColor3f(0.2, 0.5, 1.0)
+        draw_cube()
+
+        glPopMatrix()
+
+        # Sphere in the center
+        glPushMatrix()
+
+        glTranslatef(0.0, 0.0, 0.0)
+        glColor3f(0.2, 0.8, 0.3)
+        draw_sphere()
+
+        glPopMatrix()
+
+        # Pyramid on the right
+        glPushMatrix()
+
+        glTranslatef(2.0, 0.0, 0.0)
+        glColor3f(1.0, 0.6, 0.1)
+        draw_pyramid()
+
+        glPopMatrix()
 
         # Display the frame
         pygame.display.flip()
