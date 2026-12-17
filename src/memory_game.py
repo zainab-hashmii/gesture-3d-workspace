@@ -104,16 +104,28 @@ class MemoryGame:
             obj = self.turn_object
             angle = obj.rotation[2]
             nearest = round(angle / 30) * 30
-            if abs(nearest-angle) <= 7:
+            # Never undo a small correction by snapping back on release.
+            if abs(nearest-angle) <= 7 and abs(self.turn_offset) > 7:
                 obj.rotation[2] = nearest % 360
         self.fist = None
 
     def turn_hand(self, x):
-        if self.fist is not None:
-            if abs(self.fist-x) < .009:
-                return
-            self.controls.rotate((0,0,(self.fist-x)*180))
-        self.turn_object = self.controls.selected_object
+        obj = self.controls.selected_object
+        if obj is None:
+            return
+        if self.fist is None or obj is not self.turn_object:
+            self.turn_object = obj
+            self.turn_origin = self.fist = x
+            self.turn_offset = 0.0
+            return
+        if abs(self.fist-x) < .006:
+            return
+        # Use displacement from the start, so unequal gains never accumulate
+        # drift when the palm moves back and forth around the same spot.
+        displacement = self.turn_origin - x
+        offset = displacement * (324 if displacement > 0 else 270)
+        self.controls.rotate((0, 0, offset - self.turn_offset))
+        self.turn_offset = offset
         self.fist = x
 
     def submit(self):

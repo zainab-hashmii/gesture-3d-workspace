@@ -52,7 +52,7 @@ class MemoryTests(unittest.TestCase):
         self.game.turn_hand(.505)
         self.assertEqual(self.controls.objects[0].rotation[2],0)
         self.game.turn_hand(.25)
-        self.assertEqual(self.controls.objects[0].rotation[2],45)
+        self.assertEqual(self.controls.objects[0].rotation[2],81)
         self.game.submit()
         self.assertTrue(0 < self.game.score < 100)
 
@@ -65,10 +65,32 @@ class MemoryTests(unittest.TestCase):
             return GestureResult(0, Hand(((x,.4,0),)*21), Gesture.FIST)
         self.game.track_turn(fist(.5), 18)
         self.assertTrue(self.game.track_turn(GestureResult(0,gesture=Gesture.PINCH),18.05))
-        self.game.track_turn(fist(.35),18.13)
-        self.assertAlmostEqual(obj.rotation[2],27)
+        self.game.track_turn(fist(.40),18.13)
+        self.assertAlmostEqual(obj.rotation[2],32.4)
         self.game.track_turn(GestureResult(0,gesture=Gesture.SPREAD),18.18)
         self.assertEqual(obj.rotation[2],30)
         self.game.track_turn(fist(.8),19)
         self.game.track_turn(fist(.1),20)
         self.assertEqual(obj.rotation[2],30)
+
+    def test_small_anticlockwise_turn_survives_release(self):
+        self.controls.select("0")
+        obj = self.controls.selected_object
+        obj.rotation[2] = 0
+        self.game.turn_hand(.5)
+        self.game.turn_hand(.48)
+        self.game.finish_turn()
+        self.assertAlmostEqual(obj.rotation[2], 6.48)
+
+    def test_turn_across_zero_and_return_without_drift(self):
+        self.controls.select("0")
+        obj = self.controls.selected_object
+        obj.rotation[2] = 350
+        self.game.turn_hand(.5)
+        for _ in range(10):
+            self.game.turn_hand(.4)
+            self.assertAlmostEqual(obj.rotation[2], 22.4)
+            self.game.turn_hand(.6)
+            self.assertAlmostEqual(obj.rotation[2], 323)
+            self.game.turn_hand(.5)
+            self.assertAlmostEqual(obj.rotation[2], 350)
