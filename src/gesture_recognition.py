@@ -77,6 +77,11 @@ class GestureRecognizer:
         curled = [a >= 65 for a in pip]
         thumb_gap = np.linalg.norm(points[4] - points[8]) / palm
         if self.screen_pinch:
+            # Folded fingers can put the thumb and index tip together, too.
+            # Check the other fingers before interpreting that overlap as a grab.
+            if pip[0] >= 58 and sum(a >= 55 for a in pip[1:]) >= 2 and not any(straight[1:]):
+                self._pinching = False
+                return Gesture.FIST
             # Depth estimates jitter when two fingertips overlap in a webcam frame.
             span = max(np.linalg.norm(points[9,:2]-points[0,:2]),
                        np.linalg.norm(points[5,:2]-points[17,:2]), 1e-6)

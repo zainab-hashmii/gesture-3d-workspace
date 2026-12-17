@@ -1,13 +1,14 @@
 """Timed recall game. The reference is an independent scene."""
 from copy import deepcopy
-from math import hypot
+from math import hypot, sin, pi
 from random import Random
 
-PALETTE = ("ff5145", "ffb524", "18c8bb", "6285ff", "c56aff", "ef5898", "8cce42")
+PALETTE = ("ed573e", "f5ad30", "18b9ac", "4f8de0", "aa72df", "e95b96", "87bc42")
 
 
 class MemoryGame:
     seconds = 5
+    shuffle_seconds = 1.35
 
     def __init__(self, controls, rng=None):
         self.controls = controls
@@ -17,6 +18,7 @@ class MemoryGame:
         self.colors = ()
         self.compare = False
         self.fist = None
+        self.last_turn = 0
 
     def start(self, now):
         self.round += 1
@@ -37,10 +39,38 @@ class MemoryGame:
             obj.position[:] = (x+self.rng.uniform(-.26,.26), self.rng.choice([-.98,.86]), 0)
             obj.rotation[2] = angle
 
+        # A cyclic shift guarantees every prop changes columns.
+        self.scrambled = deepcopy(self.controls)
+        shift = self.rng.choice((1, 2))
+        for i, obj in enumerate(self.scrambled.objects):
+            source = self.target.objects[i]
+            obj.position[:] = (columns[(i+shift)%3], self.rng.uniform(-.75,.45), 0)
+            obj.rotation[2] = self.rng.choice([-60,-30,0,30,60] if abs(source.rotation[2]) == 90
+                                              else [-60,-30,0] if source.rotation[2] > 0 else [0,30,60])
+
+    def reset_layout(self, selected_only=False):
+        for obj, start in zip(self.controls.objects, self.scrambled.objects):
+            if not selected_only or obj.object_id == self.controls.selected_id:
+                obj.position[:] = start.position
+                obj.rotation[:] = start.rotation
+
     def tick(self, now):
-        if self.phase == "study" and now >= self.deadline:
-            self.phase = "play"
-        if self.phase in ("ready", "play"):
+        if self.phase in ("study", "shuffle") and now >= self.deadline:
+            t = min(1, (now-self.deadline)/self.shuffle_seconds)
+            if t >= 1:
+                self.reset_layout()
+                self.phase = "play"
+            else:
+                self.phase = "shuffle"
+                ease = t*t*(3-2*t)
+                for i, obj in enumerate(self.controls.objects):
+                    start, end = self.target.objects[i], self.scrambled.objects[i]
+                    obj.position[:] = (1-ease)*start.position + ease*end.position
+                    obj.position[1] += (i-1)*1.18*sin(pi*t)
+                    obj.position[2] += (i-1)*.55*sin(pi*t)
+                    obj.rotation[:] = (1-ease)*start.rotation + ease*end.rotation
+                    obj.rotation[2] += (1 if i%2 else -1)*45*sin(pi*t)
+        if self.phase == "play":
             for obj in self.controls.objects:
                 obj.position[0] = max(-4.25,min(4.25,obj.position[0]))
                 obj.position[1] = max(-1.95,min(1.15,obj.position[1]))
@@ -51,14 +81,45 @@ class MemoryGame:
             return self.target
         return self.controls
 
+    def track_turn(self, result, now):
+        """Consume fist frames and ignore brief misclassifications during a turn."""
+        obj = self.controls.selected_object
+        if self.fist is not None and (obj is not self.turn_object or now-self.last_turn > .22):
+            self.finish_turn()
+        if result.gesture != "fist":
+            if result.gesture in ("point", "spread", "reset"):
+                self.finish_turn()
+            return self.fist is not None
+        if obj is None:
+            return True
+        self.turn_object = obj
+        self.last_turn = now
+        # Palm center stays steadier than the wrist when the fingers curl.
+        x = sum(result.hand.landmarks[i][0] for i in (0,5,9,13,17))/5
+        self.turn_hand(x)
+        return True
+
+    def finish_turn(self):
+        if self.fist is not None:
+            obj = self.turn_object
+            angle = obj.rotation[2]
+            nearest = round(angle / 30) * 30
+            if abs(nearest-angle) <= 7:
+                obj.rotation[2] = nearest % 360
+        self.fist = None
+
     def turn_hand(self, x):
         if self.fist is not None:
-            self.controls.rotate((0,0,(self.fist-x)*360))
+            if abs(self.fist-x) < .009:
+                return
+            self.controls.rotate((0,0,(self.fist-x)*180))
+        self.turn_object = self.controls.selected_object
         self.fist = x
 
     def submit(self):
         if self.phase != "play":
             return
+        self.finish_turn()
         self.scores = []
         for obj, goal in zip(self.controls.objects, self.target.objects):
             distance = hypot(*(obj.position-goal.position)[:2])

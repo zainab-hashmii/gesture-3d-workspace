@@ -25,6 +25,7 @@ STATUS_COLORS = {
 
 
 class Hud:
+    start_button = pygame.Rect(365, 487, 270, 54)
     def __init__(self) -> None:
         self.preview = None
         self.gesture = "none"
@@ -93,7 +94,7 @@ class Hud:
         glPushMatrix()
         glLoadIdentity()
 
-        navy = (0.05, 0.12, 0.19)
+        navy = (0.14, 0.102, 0.195)
         names = {"cube-1":"Mug", "sphere-1":"Camera", "pyramid-1":"Cactus"}
         game = self.game
         self._rect(10, 8, 206, 207 if game.phase == "free" else 92, navy, .91)
@@ -113,9 +114,13 @@ class Hud:
 
         center(f"LAKESIDE MEMORY     /     ROUND {game.round:02d}     /     BEST {game.best}", 20, gold, True)
         if game.phase == "ready":
-            title = "Practice here before starting"
-            subtitle = "Aim your index finger at an object. Pinch and move."
-            action = "SPACE   Start round    /    5 seconds to memorize"
+            title = "Lakeside Memory"
+            subtitle = "Match the scene from memory"
+            action = "Click Start Game or press Space"
+        elif game.phase == "shuffle":
+            title = "Shuffling..."
+            subtitle = "Get ready to put the objects back."
+            action = "Wait for the objects to settle"
         elif game.phase == "study":
             left = max(0, game.deadline-time.monotonic())
             title = f"Memorize the scene     {ceil(left)}"
@@ -127,13 +132,15 @@ class Hud:
             subtitle = "     ".join(f"{n}  {v}%" for n,v in zip(("Mug","Camera","Cactus"),game.scores))
             action = "TAB   Compare scenes             SPACE   Next round"
         elif game.phase == "play":
-            title = "Rebuild from memory"
-            subtitle = "Pinch to drag. Move a closed fist sideways to turn."
-            action = "Drag or use arrows     A / D or wheel to turn     ENTER   Check"
+            title = "Match the original positions and angles"
+            subtitle = "Point to select. Pinch to drag. Release to drop. Slide a fist to turn."
+            action = "Mouse drag or arrows to move     A / D or wheel to turn     ENTER   Check"
         else:
             title, subtitle, action = "Free play", "Pinch to drag, fist to rotate, spread to resize.", "SPACE   Start memory game"
+        if game.phase == "play" and game.fist is not None:
+            subtitle = "Slide left or right to rotate. Open your hand to finish."
         center(title, 43)
-        center(subtitle, 73, (192,224,241), True)
+        center(subtitle, 73, (255,218,188), True)
         center(action, 640, gold)
         center("1   Mug       2   Camera       3   Cactus         /         F   Free play       C   Webcam       H   Help       Esc   Exit", 673, WHITE, True)
 
@@ -147,7 +154,10 @@ class Hud:
 
         # selection line
         label = names.get(selected_id, "Point or click to select")
-        self._text(label, 20, 48, (200, 220, 255))
+        if game.phase == "play" and selected_id is not None:
+            angle = game.controls.selected_object.rotation[2]
+            label += f"    {(angle+180)%360-180:+.0f} deg"
+        self._text(label, 20, 48, gold if game.fist is not None else (200, 220, 255))
 
         # sensitivity sliders
         self._text("Sensitivity" if game.phase == "free" else "T   Reset scene", 20, 77, WHITE, small=True)
@@ -171,8 +181,10 @@ class Hud:
         # help panel (bottom left)
         if show_help:
             lines = HELP_LINES if game.phase == "free" else (
-                "Point or click to select. Pinch and move, then release.",
-                "Turn using a fist moving sideways, A / D or the wheel.",
+                "Keep your whole hand in view. Green lines mean tracking is active.",
+                "Aim your index finger at an object until its base glows yellow.",
+                "Pinch thumb and index finger, move your hand, then release.",
+                "Slide a fist sideways, right-drag, scroll or press A / D to turn.",
                 "Use R to reset one object or T to reset all.",
                 "Position earns 60 points and tilt earns 40 per object.",
                 "Enter checks your scene. Tab compares it with the original.",
@@ -182,6 +194,34 @@ class Hud:
             for i, line in enumerate(lines):
                 self._text(line, 20, top + 22 * i, (220, 220, 230), small=True)
 
+
+        if game.phase == "ready":
+            self._rect(0, 0, width, height, (.02,.06,.12), .64)
+            self._rect(204, 119, 600, 480, (.02,.04,.09), .45)
+            self._rect(200, 110, 600, 480, navy)
+            self._rect(200, 110, 600, 5, (1,.76,.39))
+            center("L A K E S I D E    /    M E M O R Y", 140, gold)
+            center("Study the scene for 5 seconds.", 178)
+            center("After the shuffle, match each object's position and angle.", 204)
+            self._rect(228, 243, 544, 197, (.225,.155,.26))
+            center("Keep your hand in view. Green lines mean tracking is active.", 258, (159,241,213), True)
+            steps = (
+                ("Select", "Point with your index finger until the base turns yellow."),
+                ("Move", "Pinch your thumb and index finger together and drag."),
+                ("Drop", "Separate your fingers to leave the object in place."),
+                ("Rotate", "Slide a fist sideways. Open your hand to finish."),
+                ("Check", "Press Enter to score, then Tab to compare scenes."),
+            )
+            for i, (label, detail) in enumerate(steps):
+                y = 292 + i*28
+                self._text(label, 247, y, gold, small=True)
+                self._text(detail, 327, y, WHITE, small=True)
+            center("Left-drag to move. Right-drag, scroll or press A / D to rotate.", 454, (255,218,188), True)
+            button = self.start_button
+            hover = button.collidepoint(pygame.mouse.get_pos())
+            self._rect(*button, (1,.87,.57) if hover else (1,.74,.35))
+            center("Start Game", 506, (14,32,50))
+            center("SPACE   Start       /       ESC   Exit", 558, (255,218,188), True)
 
         glPopMatrix()
         glMatrixMode(GL_PROJECTION)

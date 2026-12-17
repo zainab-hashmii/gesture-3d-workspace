@@ -166,7 +166,7 @@ def main():
 
     controls.tabletop = True
     # Connect gesture recognition to object manipulation
-    gestures = GestureMapper(controls, smoothing=0.6, confirmation_frames=1)
+    gestures = GestureMapper(controls, smoothing=0.32, translation_gain=5.2, rotation_gain=110, scale_gain=1.8, confirmation_frames=1)
 
     adapter = HandGestureAdapter(
         gestures,
@@ -202,18 +202,30 @@ def main():
             if event.type == pygame.QUIT:
                 running = False
 
+            elif ((event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                   and game.phase == "ready" and hud.start_button.collidepoint(event.pos))
+                  or (event.type == pygame.KEYDOWN and (
+                      (event.key == pygame.K_SPACE and game.phase in ("ready","result","free"))
+                      or (event.key == pygame.K_RETURN and game.phase == "ready")))):
+                game.start(now)
+                lists = compile_scene(game.colors, lists)
+                game.deadline = time.monotonic() + game.seconds
+                show_help = dragging = False
+                adapter.clear()
+                panel.mouse_up()
             elif event.type == pygame.KEYDOWN:
                 key = pygame.key.name(event.key)
 
                 if event.key == pygame.K_ESCAPE:
                     running = False
 
-                elif key == "h":
+                elif key == "h" and game.phase not in ("ready","study","shuffle"):
                     show_help = not show_help
 
                 elif key == "c":
                     # Privacy control: really stop / restart the webcam
                     if camera_status == CAMERA_ON:
+                        game.finish_turn()
                         stop_camera(stop_event, camera_thread)
                         adapter.clear()
                         hud.preview = None
@@ -229,14 +241,10 @@ def main():
                         camera_status = CAMERA_ON
                         feedback.say("Starting camera...", "applied", now)
 
-                elif key == "space" and game.phase in ("ready", "result", "free"):
-                    game.start(now)
-                    lists = compile_scene(game.colors, lists)
-                    game.deadline = time.monotonic() + game.seconds
-                    show_help = dragging = False
-                    adapter.clear()
-                    panel.mouse_up()
+                elif game.phase in ("ready","study","shuffle"):
+                    continue
                 elif key == "f":
+                    game.finish_turn()
                     game.phase = "free"
                     controls.reset_all()
                     adapter.clear()
@@ -248,6 +256,10 @@ def main():
                 elif game.phase == "play" and key in ("return", "enter"):
                     game.submit()
                     dragging = show_help = False
+                    adapter.clear()
+                elif game.phase == "play" and key in ("r","t"):
+                    game.finish_turn()
+                    game.reset_layout(selected_only=key=="r")
                     adapter.clear()
                 elif game.phase == "play" and key in ("a","d"):
                     controls.rotate((0,0, 10 if key == "a" else -10))
@@ -270,7 +282,8 @@ def main():
                 continue
             elif event.type == pygame.MOUSEWHEEL and game.phase == "play":
                 controls.rotate((0,0,10*event.y))
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            elif event.type == pygame.MOUSEBUTTONDOWN and (event.button == 1 or
+                    (game.phase == "play" and event.button == 3)):
                 mouse_x, mouse_y = event.pos
 
                 # A click on a slider must not pick an object
@@ -288,13 +301,15 @@ def main():
                     dragging = picked_id is not None
 
             elif event.type == pygame.MOUSEMOTION:
-                if dragging and event.buttons[0]:
+                if dragging and game.phase == "play" and event.buttons[2]:
+                    controls.rotate((0,0,-event.rel[0]*.5))
+                elif dragging and event.buttons[0]:
                     dx, dy = event.rel
                     controls.translate((dx * 8 / height, -dy * 8.4 / height, 0))
                 else:
                     panel.mouse_move(event.pos[0])
 
-            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            elif event.type == pygame.MOUSEBUTTONUP and event.button in (1,3):
                 dragging = False
                 panel.mouse_up()
 
@@ -326,16 +341,16 @@ def main():
                 elif hud.gesture == "unknown":
                     hud.gesture = "tracking"
                 pointer_xy = data.hand.landmarks[8][:2] if data.hand else None
-                if game.phase not in ("ready","play","free"):
+                if game.phase not in ("play","free"):
                     pointer_xy = None
                     continue
-                if game.phase in ("ready","play"):
-                    if data.gesture == "fist":
+                if game.phase == "play":
+                    if game.track_turn(data, last_result_time):
                         adapter.clear()
-                        game.turn_hand(data.hand_xyz[0])
+                        hud.gesture = "rotating" if game.fist is not None else "select first"
+                        pointer_xy = None
                         continue
-                    game.fist = None
-                    if data.gesture == "reset":
+                    if data.gesture in ("spread", "reset"):
                         adapter.clear()
                         continue
                 if data.gesture == "pinch" and pointer_xy is not None:
@@ -345,9 +360,9 @@ def main():
                             controls.select(target)
                     x, y = pointer_xy
                     data = replace(data, hand_xyz=(x * width / height, (1-y)*1.05, 0.0))
-                elif data.hand and (data.gesture in ("point","unknown") or
-                                    (game.phase != "free" and data.gesture == "spread")):
-                    # Aim directly with the index tip, even with relaxed fingers.
+                elif data.hand and (data.gesture == "point" or
+                                    (controls.selected_id is None and data.gesture == "unknown")):
+                    # Only deliberate pointing can switch an existing selection.
                     adapter.clear()
                     target = pick_at_preview_xy(pointer_xy, controls)
                     if target is not None and target != controls.selected_id:
@@ -385,7 +400,7 @@ def main():
         apply_lighting()
         game.tick(time.monotonic())
         render_table(game.scene, lists)
-        if game.phase in ("ready","play","free"):
+        if game.phase in ("play","free"):
             draw_pointer(pointer_xy, width, height)
         hud.draw(
             width, height,

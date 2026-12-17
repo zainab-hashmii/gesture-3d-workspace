@@ -1,4 +1,5 @@
 from random import Random
+from src.gesture_recognition import GestureResult, Gesture, Hand
 import unittest
 from src.memory_game import MemoryGame
 from src.object_manipulation import ObjectManipulator
@@ -17,12 +18,19 @@ class MemoryTests(unittest.TestCase):
         self.game.submit()
         self.assertEqual(self.game.phase,"study")
         self.game.tick(15)
+        self.assertEqual(self.game.phase,"shuffle")
+        self.game.tick(15.6)
+        self.game.submit()
+        self.assertEqual(self.game.phase,"shuffle")
+        self.game.tick(16.5)
         self.assertIs(self.game.scene,self.controls)
         self.assertEqual(self.game.phase,"play")
-        self.assertTrue(all(o.rotation[2]==0 for o in self.controls.objects))
+        for obj, goal in zip(self.controls.objects,self.game.target.objects):
+            self.assertGreater(abs(obj.position[0]-goal.position[0]), 2)
+            self.assertNotEqual(obj.rotation[2], goal.rotation[2])
 
     def test_score_and_compare(self):
-        self.game.tick(15)
+        self.game.tick(16.5)
         for obj,target in zip(self.controls.objects,self.game.target.objects):
             obj.position[:] = target.position
             obj.rotation[2] = target.rotation[2]+360
@@ -37,10 +45,30 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.game.best,100)
 
     def test_fist_and_partial_credit(self):
-        self.game.tick(15)
+        self.game.tick(16.5)
         self.controls.select("0")
+        self.controls.objects[0].rotation[2] = 0
         self.game.turn_hand(.5)
+        self.game.turn_hand(.505)
+        self.assertEqual(self.controls.objects[0].rotation[2],0)
         self.game.turn_hand(.25)
-        self.assertEqual(self.controls.objects[0].rotation[2],90)
+        self.assertEqual(self.controls.objects[0].rotation[2],45)
         self.game.submit()
         self.assertTrue(0 < self.game.score < 100)
+
+    def test_turn_survives_brief_pinch_then_snaps_on_release(self):
+        self.game.tick(17)
+        self.controls.select("0")
+        obj = self.controls.selected_object
+        obj.rotation[2] = 0
+        def fist(x):
+            return GestureResult(0, Hand(((x,.4,0),)*21), Gesture.FIST)
+        self.game.track_turn(fist(.5), 18)
+        self.assertTrue(self.game.track_turn(GestureResult(0,gesture=Gesture.PINCH),18.05))
+        self.game.track_turn(fist(.35),18.13)
+        self.assertAlmostEqual(obj.rotation[2],27)
+        self.game.track_turn(GestureResult(0,gesture=Gesture.SPREAD),18.18)
+        self.assertEqual(obj.rotation[2],30)
+        self.game.track_turn(fist(.8),19)
+        self.game.track_turn(fist(.1),20)
+        self.assertEqual(obj.rotation[2],30)

@@ -45,6 +45,14 @@ def pose(label, *, side="Right", size=0.1, x=0.5, gap=None, turn=0.0):
 
 
 class RecognitionTests(unittest.TestCase):
+    def test_bent_fist_with_overlapping_tips_is_not_a_pinch(self):
+        tracker = GestureRecognizer(stable_frames=1, screen_pinch=True)
+        points = np.array(pose(Gesture.FIST).landmarks)
+        points[7] = points[6] + (0, .01, .03)
+        points[4] = points[8]
+        result = tracker.update((Hand(tuple(map(tuple, points))),), 1)
+        self.assertEqual(result.gesture, Gesture.FIST)
+
     def test_screen_pinch_tolerates_depth_error_and_releases(self):
         tracker = GestureRecognizer(stable_frames=2, screen_pinch=True,
                                     pinch_enter=.38, pinch_exit=.56)
