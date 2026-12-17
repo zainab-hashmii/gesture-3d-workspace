@@ -36,6 +36,7 @@ class MemoryTests(unittest.TestCase):
             obj.rotation[2] = target.rotation[2]+360
         self.game.submit()
         self.assertEqual(self.game.score,100)
+        self.assertEqual(self.game.breakdown, [(60,40)]*3)
         self.game.compare = True
         self.assertIs(self.game.scene,self.game.target)
         colors = self.game.colors
@@ -55,6 +56,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.controls.objects[0].rotation[2],81)
         self.game.submit()
         self.assertTrue(0 < self.game.score < 100)
+        self.assertEqual([sum(pair) for pair in self.game.breakdown], self.game.scores)
 
     def test_turn_survives_brief_pinch_then_snaps_on_release(self):
         self.game.tick(17)
@@ -94,3 +96,22 @@ class MemoryTests(unittest.TestCase):
             self.assertAlmostEqual(obj.rotation[2], 323)
             self.game.turn_hand(.5)
             self.assertAlmostEqual(obj.rotation[2], 350)
+
+    def test_camera_twist_ignores_opposite_horizontal_drift(self):
+        camera = SceneObject("sphere-1", "sphere", rotation=(0,-12,350))
+        game = MemoryGame(ObjectManipulator([camera]))
+        game.controls.select("sphere-1")
+        def sample(x, angle, t):
+            hand = Hand(((x,.4,0),)*21)
+            game.track_turn(GestureResult(0,hand,Gesture.FIST,palm_angle=angle),t)
+        sample(.5, 170, 1)
+        sample(.51, 178, 1.05)
+        sample(.54, -160, 1.10)
+        self.assertEqual(game.turn_mode, "twist")
+        self.assertAlmostEqual(camera.rotation[2],20)
+        self.assertEqual(camera.rotation[1] % 360, (-12) % 360)
+        game.finish_turn()
+        sample(.7,0,2)
+        sample(.6,2,2.1)
+        self.assertEqual(game.turn_mode, "slide")
+        self.assertAlmostEqual(camera.rotation[2],52.4)

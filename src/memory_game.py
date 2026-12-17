@@ -1,5 +1,6 @@
 """Timed recall game. The reference is an independent scene."""
 from copy import deepcopy
+from time import monotonic
 from math import hypot, sin, pi
 from random import Random
 
@@ -19,6 +20,7 @@ class MemoryGame:
         self.compare = False
         self.fist = None
         self.last_turn = 0
+        self.turn_mode = None
 
     def start(self, now):
         self.round += 1
@@ -96,7 +98,32 @@ class MemoryGame:
         self.last_turn = now
         # Palm center stays steadier than the wrist when the fingers curl.
         x = sum(result.hand.landmarks[i][0] for i in (0,5,9,13,17))/5
-        self.turn_hand(x)
+        angle = result.palm_angle
+        if self.fist is None:
+            self.turn_hand(x)
+            self.last_angle = angle
+            self.twist = 0.0
+            self.turn_mode = None
+            return True
+        if self.turn_mode != "slide" and angle is not None:
+            if self.last_angle is not None:
+                delta = (angle-self.last_angle+180)%360-180
+                if abs(delta) < 70:
+                    self.twist += delta
+            self.last_angle = angle
+        # Choose one input per hold. A twist also moves the knuckles sideways,
+        # so adding both signals would double-count the same motion.
+        if self.turn_mode is None:
+            if abs(self.twist) >= 6 and abs(x-self.turn_origin)*180 < abs(self.twist):
+                self.turn_mode = "twist"
+            elif abs(x-self.turn_origin) >= .035:
+                self.turn_mode = "slide"
+        if self.turn_mode == "twist":
+            if abs(self.twist-self.turn_offset) >= 1.5:
+                self.controls.rotate((0,0,self.twist-self.turn_offset))
+                self.turn_offset = self.twist
+        else:
+            self.turn_hand(x)
         return True
 
     def finish_turn(self):
@@ -108,6 +135,7 @@ class MemoryGame:
             if abs(nearest-angle) <= 7 and abs(self.turn_offset) > 7:
                 obj.rotation[2] = nearest % 360
         self.fist = None
+        self.turn_mode = None
 
     def turn_hand(self, x):
         obj = self.controls.selected_object
@@ -132,13 +160,18 @@ class MemoryGame:
         if self.phase != "play":
             return
         self.finish_turn()
+        self.submitted_at = monotonic()
+        self.breakdown = []
         self.scores = []
         for obj, goal in zip(self.controls.objects, self.target.objects):
             distance = hypot(*(obj.position-goal.position)[:2])
             angle = abs((obj.rotation[2]-goal.rotation[2]+180)%360-180)
             placement = max(0,1-max(0,distance-.18)/3)
             rotation = max(0,1-max(0,angle-6)/120)
-            self.scores.append(round(60*placement+40*rotation))
+            total = round(60*placement+40*rotation)
+            position_points = round(60*placement)
+            self.breakdown.append((position_points, total-position_points))
+            self.scores.append(total)
         self.score = round(sum(self.scores)/len(self.scores))
         self.best = max(self.best,self.score)
         self.controls.select(None)

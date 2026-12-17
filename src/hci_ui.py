@@ -78,6 +78,36 @@ class Hud:
         glVertex2f(x, y + h)
         glEnd()
 
+    def _results(self, game, camera_status, navy):
+        gold = (255, 213, 137)
+        muted = (207, 195, 223)
+        def centered(text, x, y, tint=WHITE, small=False):
+            _, w, _ = self._texture(text, tint, small)
+            self._text(text, x-w/2, y, tint, small)
+
+        self._rect(0, 0, 1000, 96, navy)
+        self._rect(0, 432, 1000, 268, navy)
+        self._rect(495, 96, 10, 336, navy)
+        centered(f"LAKESIDE MEMORY     /     ROUND {game.round:02d}", 500, 20, gold)
+        self._text(CAMERA_TEXT[camera_status].split(" - ")[0], 20, 22, muted, small=True)
+        for x, label in ((15,"Original picture"),(505,"Your arrangement")):
+            self._rect(x, 55, 480, 41, (.23,.16,.28))
+            centered(label, x+240, 68)
+        elapsed = time.monotonic()-game.submitted_at
+        if elapsed < 1:
+            centered("Comparing positions and angles...",500,484,gold)
+        else:
+            centered(f"Your score    {game.score} / 100       |       Best    {game.best} / 100",500,451,gold)
+            for i,(name,points,total) in enumerate(zip(("Mug","Camera","Cactus"),game.breakdown,game.scores)):
+                x = 22 + 322*i
+                self._rect(x, 491, 312, 95, (.22,.16,.28))
+                centered(f"{name}     {total}/100",x+156,505)
+                centered(f"Position  {points[0]}/60      Angle  {points[1]}/40",x+156,536,muted,True)
+                self._rect(x+21, 564, 270, 5, (.36,.28,.40))
+                self._rect(x+21, 564, 270*total/100, 5, (.98,.74,.36))
+            centered("Your score is the average of the three object scores.",500,602,muted,True)
+        centered("TAB   Enlarge original          SPACE   Next round          ESC   Exit",500,654,gold)
+
     # draw
     def draw(self, width, height, *, camera_status, selected_id, panel, message, show_help) -> None:
         glPushAttrib(GL_ALL_ATTRIB_BITS)
@@ -97,6 +127,14 @@ class Hud:
         navy = (0.14, 0.102, 0.195)
         names = {"cube-1":"Mug", "sphere-1":"Camera", "pyramid-1":"Cactus"}
         game = self.game
+        if game.phase == "result" and not game.compare:
+            self._results(game, camera_status, navy)
+            glPopMatrix()
+            glMatrixMode(GL_PROJECTION)
+            glPopMatrix()
+            glMatrixMode(GL_MODELVIEW)
+            glPopAttrib()
+            return
         self._rect(10, 8, 206, 207 if game.phase == "free" else 92, navy, .91)
         self._rect(792, 8, 200, 178, navy, .93)
         if camera_status == CAMERA_ON and self.preview is not None:
@@ -130,7 +168,7 @@ class Hud:
         elif game.phase == "result":
             title = ("Reference" if game.compare else "Your scene") + f"     {game.score} / 100"
             subtitle = "     ".join(f"{n}  {v}%" for n,v in zip(("Mug","Camera","Cactus"),game.scores))
-            action = "TAB   Compare scenes             SPACE   Next round"
+            action = "TAB   Back to comparison             SPACE   Next round"
         elif game.phase == "play":
             title = "Match the original positions and angles"
             subtitle = "Point to select. Pinch to drag. Release to drop. Slide a fist to turn."
@@ -138,7 +176,10 @@ class Hud:
         else:
             title, subtitle, action = "Free play", "Pinch to drag, fist to rotate, spread to resize.", "SPACE   Start memory game"
         if game.phase == "play" and game.fist is not None:
-            subtitle = "Slide left or right to rotate. Open your hand to finish."
+            subtitle = {
+                "twist": "Twist your fist to turn. Open your hand to finish.",
+                "slide": "Slide left for anticlockwise, right for clockwise.",
+            }.get(game.turn_mode, "Twist or slide your fist. Open your hand to finish.")
         center(title, 43)
         center(subtitle, 73, (255,218,188), True)
         center(action, 640, gold)
@@ -184,10 +225,10 @@ class Hud:
                 "Keep your whole hand in view. Green lines mean tracking is active.",
                 "Aim your index finger at an object until its base glows yellow.",
                 "Pinch thumb and index finger, move your hand, then release.",
-                "Slide a fist sideways, right-drag, scroll or press A / D to turn.",
+                "Twist your fist or slide it left to turn anticlockwise. A also turns left.",
                 "Use R to reset one object or T to reset all.",
                 "Position earns 60 points and tilt earns 40 per object.",
-                "Enter checks your scene. Tab compares it with the original.",
+                "Enter compares both scenes. Tab enlarges the original.",
             )
             top = height - 85 - 22 * len(lines)
             self._rect(12, top - 8, 560, 22 * len(lines) + 14, (0.05, 0.06, 0.10), 0.75)
@@ -209,8 +250,8 @@ class Hud:
                 ("Select", "Point with your index finger until the base turns yellow."),
                 ("Move", "Pinch your thumb and index finger together and drag."),
                 ("Drop", "Separate your fingers to leave the object in place."),
-                ("Rotate", "Slide a fist sideways. Open your hand to finish."),
-                ("Check", "Press Enter to score, then Tab to compare scenes."),
+                ("Rotate", "Twist or slide a fist. Open your hand to finish."),
+                ("Check", "Press Enter to compare both scenes and see your score."),
             )
             for i, (label, detail) in enumerate(steps):
                 y = 292 + i*28

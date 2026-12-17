@@ -399,7 +399,15 @@ def main():
         # Render updated objects
         apply_lighting()
         game.tick(time.monotonic())
-        render_table(game.scene, lists)
+        if game.phase == "result" and not game.compare:
+            # Same aspect ratio, camera and lighting as the memorization view.
+            # Neither panel includes the webcam, cursor or selection marker.
+            for x, scene in ((15, game.target), (505, controls)):
+                glViewport(x, height-96-336, 480, 336)
+                render_table(scene, lists)
+            glViewport(0, 0, width, height)
+        else:
+            render_table(game.scene, lists)
         if game.phase in ("play","free"):
             draw_pointer(pointer_xy, width, height)
         hud.draw(

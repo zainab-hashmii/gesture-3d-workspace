@@ -39,6 +39,7 @@ class GestureResult:
     hand_xyz: Landmark | None = None
     distance: float | None = None
     confirming: bool = False
+    palm_angle: float | None = None
 
     @property
     def tracking_valid(self) -> bool:
@@ -154,8 +155,15 @@ class GestureRecognizer:
             position = (x, 1 - y, 0.0)
         elif self._active == Gesture.SPREAD:
             distance = float(np.linalg.norm(points[4] - points[8]) / palm)
+        # Use aspect-corrected coordinates from the mirrored camera frame.
+        # An upright fist tilted left has a positive, anticlockwise angle.
+        dx, dy = points[[5,9,13,17], :2].mean(axis=0) - points[0,:2]
+        tilt = None
+        if self._active == Gesture.FIST and np.hypot(dx,dy) > .52*palm:
+            tilt = float(np.degrees(np.arctan2(-dx,-dy)))
         return GestureResult(
             timestamp_ms, hand, self._active, activated, released,
             pointer, position, distance,
+            palm_angle=tilt,
             confirming=raw not in NEUTRAL and self._frames < self.stable_frames,
         )

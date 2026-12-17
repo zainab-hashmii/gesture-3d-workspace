@@ -45,6 +45,18 @@ def pose(label, *, side="Right", size=0.1, x=0.5, gap=None, turn=0.0):
 
 
 class RecognitionTests(unittest.TestCase):
+    def test_mirrored_anticlockwise_tilt_in_wide_frame(self):
+        angles = []
+        for turn in (np.pi, np.pi + np.pi/6):
+            hand = pose(Gesture.FIST, turn=turn)
+            points = np.asarray(hand.landmarks)
+            points[:,1] = .5 + (points[:,1]-.5)/.5625
+            result = GestureRecognizer(stable_frames=1).update(
+                (Hand(tuple(map(tuple,points))),), 1, aspect=.5625)
+            angles.append(result.palm_angle)
+        self.assertLess(points[9,0], points[0,0])  # Knuckles tilted left
+        self.assertAlmostEqual((angles[1]-angles[0])%360,30)
+
     def test_bent_fist_with_overlapping_tips_is_not_a_pinch(self):
         tracker = GestureRecognizer(stable_frames=1, screen_pinch=True)
         points = np.array(pose(Gesture.FIST).landmarks)
