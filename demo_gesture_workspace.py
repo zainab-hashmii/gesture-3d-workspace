@@ -1,3 +1,6 @@
+from src.memory_game import MemoryGame
+from dataclasses import replace
+from src.graphics.tabletop import compile_scene, render_table
 import traceback
 import cv2
 import threading
@@ -25,7 +28,7 @@ from src.graphics.picking import pick_at_screen_xy
 
 from src.graphics.renderer import (
     initialize_graphics,
-    render_scene,
+    apply_lighting,
     draw_pointer
 )
 
@@ -46,7 +49,7 @@ def camera_worker(results, stop_event):
     try:
         print("Starting camera...", flush=True)
         recognizer = GestureRecognizer(
-            stable_frames=3
+            stable_frames=2, pinch_enter=0.38, pinch_exit=0.56, screen_pinch=True
         )
 
         with HandTrackingSession(
@@ -64,9 +67,16 @@ def camera_worker(results, stop_event):
                         print("First camera frame received.", flush=True)
                         first_frame = False
 
-                    results.put(
-                        ("preview", output.frame)
-                    )
+                    preview = cv2.resize(output.frame, (192, 144))
+                    hand = output.result.hand
+                    if hand:
+                        pts = [(int(x*192), int(y*144)) for x,y,_ in hand.landmarks]
+                        for start in (1,5,9,13,17):
+                            for i in range(start,start+4):
+                                cv2.line(preview,pts[0 if i==start else i-1],pts[i],(90,255,145),1)
+                        for tip in (4,8):
+                            cv2.circle(preview,pts[tip],4,(0,210,255),-1)
+                    results.put(("preview",preview))
 
                 results.put(
                     ("gesture", output.result)
@@ -88,22 +98,6 @@ def camera_worker(results, stop_event):
 
         results.put(("stopped", None))
 
-
-
-PREVIEW_WINDOW = "Hand Tracking Preview"
-
-
-def open_preview_window():
-    cv2.namedWindow(PREVIEW_WINDOW, cv2.WINDOW_NORMAL)
-    cv2.resizeWindow(PREVIEW_WINDOW, 640, 480)
-    cv2.moveWindow(PREVIEW_WINDOW, 50, 50)
-
-
-def close_preview_window():
-    try:
-        cv2.destroyWindow(PREVIEW_WINDOW)
-    except cv2.error:
-        pass
 
 
 def start_camera():
@@ -140,28 +134,28 @@ def main():
     )
 
     pygame.display.set_caption(
-        "Intelligent 3D Workspace"
+        "Lakeside Memory | Hand Tracking"
     )
 
     initialize_graphics()
     setup_projection(width, height)
-    open_preview_window()
+    lists = compile_scene()
 
     # Create scene objects
     cube = SceneObject(
         "cube-1", "cube",
-        position=(-2, 0, 0),
-        rotation=(10, 25, 0)
+        position=(-2.65, 0, 0),
+        scale=1.65
     )
 
     sphere = SceneObject(
         "sphere-1", "sphere",
-        position=(0, 0, 0)
+        position=(0, 0, 0), scale=1.65, rotation=(0,-12,0)
     )
 
     pyramid = SceneObject(
         "pyramid-1", "pyramid",
-        position=(2, 0, 0)
+        position=(2.65, 0, 0), scale=1.65
     )
 
     controls = ObjectManipulator([
@@ -170,8 +164,9 @@ def main():
         pyramid
     ])
 
+    controls.tabletop = True
     # Connect gesture recognition to object manipulation
-    gestures = GestureMapper(controls)
+    gestures = GestureMapper(controls, smoothing=0.6, confirmation_frames=1)
 
     adapter = HandGestureAdapter(
         gestures,
@@ -182,9 +177,11 @@ def main():
 
     # Part 4 interface pieces
     hud = Hud()
+    game = MemoryGame(controls)
+    hud.game = game
     feedback = FeedbackLog()
     panel = SensitivityPanel(controls)
-    show_help = True
+    show_help = False
 
     # Communication between camera and graphics
     results, stop_event, camera_thread = start_camera()
@@ -192,13 +189,15 @@ def main():
     last_result_time = time.monotonic()
 
     clock = pygame.time.Clock()
+    dragging = False
     running = True
 
     pointer_xy = None
-
+    seen = set()
     while running:
         now = time.monotonic()
 
+        game.tick(now)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -217,17 +216,43 @@ def main():
                     if camera_status == CAMERA_ON:
                         stop_camera(stop_event, camera_thread)
                         adapter.clear()
-                        close_preview_window()
+                        hud.preview = None
+                        hud.gesture = "none"
                         pointer_xy = None
                         camera_status = CAMERA_OFF
                         feedback.say("Camera turned off. Use keyboard and mouse.", "applied", now)
                     else:
-                        open_preview_window()
+                        hud.preview = None
+                        hud.gesture = "none"
                         results, stop_event, camera_thread = start_camera()
                         last_result_time = now
                         camera_status = CAMERA_ON
                         feedback.say("Starting camera...", "applied", now)
 
+                elif key == "space" and game.phase in ("ready", "result", "free"):
+                    game.start(now)
+                    lists = compile_scene(game.colors, lists)
+                    game.deadline = time.monotonic() + game.seconds
+                    show_help = dragging = False
+                    adapter.clear()
+                    panel.mouse_up()
+                elif key == "f":
+                    game.phase = "free"
+                    controls.reset_all()
+                    adapter.clear()
+                    dragging = False
+                elif game.phase == "result" and key == "tab":
+                    game.compare = not game.compare
+                elif game.phase not in ("play", "free"):
+                    continue
+                elif game.phase == "play" and key in ("return", "enter"):
+                    game.submit()
+                    dragging = show_help = False
+                    adapter.clear()
+                elif game.phase == "play" and key in ("a","d"):
+                    controls.rotate((0,0, 10 if key == "a" else -10))
+                elif game.phase == "play" and key not in ("1","2","3","left","right","up","down","r","t"):
+                    continue
                 elif key in SLIDER_KEYS:
                     index, step = SLIDER_KEYS[key]
                     panel.nudge(index, step)
@@ -241,11 +266,15 @@ def main():
                     # Keyboard fallback (select, move, rotate, scale, reset)
                     feedback.record(keyboard_action(key, controls), now)
 
+            elif game.phase not in ("play","free"):
+                continue
+            elif event.type == pygame.MOUSEWHEEL and game.phase == "play":
+                controls.rotate((0,0,10*event.y))
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 mouse_x, mouse_y = event.pos
 
                 # A click on a slider must not pick an object
-                if not panel.mouse_down(mouse_x, mouse_y):
+                if game.phase == "play" or not panel.mouse_down(mouse_x, mouse_y):
                     # Ensure the camera matrix is current
                     apply_camera()
 
@@ -256,11 +285,17 @@ def main():
                     )
 
                     feedback.record(controls.select(picked_id), now)
+                    dragging = picked_id is not None
 
             elif event.type == pygame.MOUSEMOTION:
-                panel.mouse_move(event.pos[0])
+                if dragging and event.buttons[0]:
+                    dx, dy = event.rel
+                    controls.translate((dx * 8 / height, -dy * 8.4 / height, 0))
+                else:
+                    panel.mouse_move(event.pos[0])
 
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                dragging = False
                 panel.mouse_up()
 
         if not running:
@@ -282,16 +317,56 @@ def main():
 
             if message_type == "gesture":
                 last_result_time = time.monotonic()
-                pointer_xy = data.pointer_xy
-                feedback.record(adapter.update(data), now)
+                hud.gesture = data.gesture.value
+                if data.hand and data.gesture not in seen:
+                    print("Tracker detected:", data.gesture.value, flush=True)
+                    seen.add(data.gesture)
+                if hud.gesture == "none":
+                    hud.gesture = "show hand"
+                elif hud.gesture == "unknown":
+                    hud.gesture = "tracking"
+                pointer_xy = data.hand.landmarks[8][:2] if data.hand else None
+                if game.phase not in ("ready","play","free"):
+                    pointer_xy = None
+                    continue
+                if game.phase in ("ready","play"):
+                    if data.gesture == "fist":
+                        adapter.clear()
+                        game.turn_hand(data.hand_xyz[0])
+                        continue
+                    game.fist = None
+                    if data.gesture == "reset":
+                        adapter.clear()
+                        continue
+                if data.gesture == "pinch" and pointer_xy is not None:
+                    if data.activated:
+                        target = pick_at_preview_xy(pointer_xy, controls)
+                        if target is not None:
+                            controls.select(target)
+                    x, y = pointer_xy
+                    data = replace(data, hand_xyz=(x * width / height, (1-y)*1.05, 0.0))
+                elif data.hand and (data.gesture in ("point","unknown") or
+                                    (game.phase != "free" and data.gesture == "spread")):
+                    # Aim directly with the index tip, even with relaxed fingers.
+                    adapter.clear()
+                    target = pick_at_preview_xy(pointer_xy, controls)
+                    if target is not None and target != controls.selected_id:
+                        feedback.record(controls.select(target), now)
+                    continue
+                result = adapter.update(data)
+                if result.action == "translate" and result.status == "applied" and "moved" not in seen:
+                    print("Pinch moved an object", flush=True)
+                    seen.add("moved")
+                feedback.record(result, now)
 
             elif message_type == "preview":
-                cv2.imshow(PREVIEW_WINDOW, data)
+                hud.preview = data
 
             elif message_type in ("error", "stopped"):
                 if message_type == "error":
                     print("Camera error:", data)
                 adapter.clear()
+                game.fist = None
                 pointer_xy = None
                 camera_status = CAMERA_UNAVAILABLE
                 feedback.say(
@@ -303,11 +378,15 @@ def main():
         if camera_status == CAMERA_ON:
             if time.monotonic() - last_result_time > 0.5:
                 adapter.clear()
+                game.fist = None
                 pointer_xy = None
 
         # Render updated objects
-        render_scene(controls)
-        draw_pointer(pointer_xy, width, height)
+        apply_lighting()
+        game.tick(time.monotonic())
+        render_table(game.scene, lists)
+        if game.phase in ("ready","play","free"):
+            draw_pointer(pointer_xy, width, height)
         hud.draw(
             width, height,
             camera_status=camera_status,
@@ -317,14 +396,14 @@ def main():
             show_help=show_help
         )
         pygame.display.flip()
-        cv2.waitKey(1)
+        if not getattr(hud, "ready", False):
+            print("Scene rendered", flush=True)
+            hud.ready = True
+
         clock.tick(60)
 
     stop_camera(stop_event, camera_thread)
     adapter.clear()
-
-    cv2.destroyAllWindows()
-
     pygame.quit()
 
 

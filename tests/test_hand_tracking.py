@@ -45,6 +45,19 @@ def pose(label, *, side="Right", size=0.1, x=0.5, gap=None, turn=0.0):
 
 
 class RecognitionTests(unittest.TestCase):
+    def test_screen_pinch_tolerates_depth_error_and_releases(self):
+        tracker = GestureRecognizer(stable_frames=2, screen_pinch=True,
+                                    pinch_enter=.38, pinch_exit=.56)
+        points = list(pose(Gesture.PINCH, gap=.35).landmarks)
+        x, y, _ = points[4]
+        points[4] = (x, y, .09)
+        hand = Hand(tuple(points), "Right")
+        self.assertTrue(tracker.update((hand,), 1).confirming)
+        self.assertEqual(tracker.update((hand,), 2).gesture, Gesture.PINCH)
+        opened = pose(Gesture.POINT)
+        self.assertEqual(tracker.update((opened,), 3).released, Gesture.PINCH)
+        self.assertEqual(tracker.update((opened,), 4).gesture, Gesture.POINT)
+
     def test_pose_geometry_on_both_hands_at_different_sizes_and_angles(self):
         for label in (Gesture.POINT, Gesture.PINCH, Gesture.FIST,
                       Gesture.SPREAD, Gesture.RESET, Gesture.UNKNOWN):

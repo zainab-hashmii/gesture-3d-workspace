@@ -125,7 +125,7 @@ SCALE_STEP = 0.1
 
 # Key names are the ones returned by pygame.key.name().
 HELP_LINES = (
-    "1 / 2 / 3   select cube / sphere / pyramid   (or click an object)",
+    "1 / 2 / 3   select mug / camera / cactus   (or click an object)",
     "Arrow keys  move object        Q / E  move back / forward",
     "W A S D     rotate object      + / -  resize",
     "R reset selected   T reset all   Esc quit",

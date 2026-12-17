@@ -55,13 +55,14 @@ class GestureRecognizer:
 
     def __init__(
         self, *, stable_frames: int = 3, pinch_enter: float = 0.28,
-        pinch_exit: float = 0.42,
+        pinch_exit: float = 0.42, screen_pinch: bool = False,
     ) -> None:
         if type(stable_frames) is not int or stable_frames < 1:
             raise ValueError("stable_frames must be a positive integer.")
         if not 0 < pinch_enter < pinch_exit < float("inf"):
             raise ValueError("Pinch thresholds must be positive and increasing.")
         self.stable_frames = stable_frames
+        self.screen_pinch = screen_pinch
         self.pinch_enter = pinch_enter
         self.pinch_exit = pinch_exit
         self._previous: tuple[np.ndarray, float, str | None] | None = None
@@ -75,8 +76,13 @@ class GestureRecognizer:
         straight = [a <= 30 and b <= 35 for a, b in zip(pip, dip)]
         curled = [a >= 65 for a in pip]
         thumb_gap = np.linalg.norm(points[4] - points[8]) / palm
+        if self.screen_pinch:
+            # Depth estimates jitter when two fingertips overlap in a webcam frame.
+            span = max(np.linalg.norm(points[9,:2]-points[0,:2]),
+                       np.linalg.norm(points[5,:2]-points[17,:2]), 1e-6)
+            thumb_gap = np.linalg.norm(points[4,:2]-points[8,:2]) / span
         limit = self.pinch_exit if self._pinching else self.pinch_enter
-        self._pinching = thumb_gap <= limit and pip[0] <= 80
+        self._pinching = thumb_gap <= limit and (pip[0] <= 80 or (self.screen_pinch and not all(curled)))
         if self._pinching:
             return Gesture.PINCH
         if all(curled):

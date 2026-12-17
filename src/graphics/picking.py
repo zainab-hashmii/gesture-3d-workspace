@@ -147,6 +147,11 @@ def pick_ray(near, far, controls):
             local_far[:3] - local_near[:3]
         )
 
+        # Broad bounds for the tabletop props, including handles and leaves.
+        if getattr(controls, "tabletop", False):
+            origin = (origin - [0,.08,0]) / [1.23,1.32,1.05]
+            direction = direction / [1.23,1.32,1.05]
+            intersection = intersect_cube
         distance = intersection(
             origin, direction
         )

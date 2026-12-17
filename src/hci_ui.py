@@ -1,3 +1,5 @@
+import time
+from math import ceil
 """Part 4 on-screen interface: camera badge, feedback text, sliders, help panel.
 
 Draws in 2D on top of the 3D scene using pygame fonts turned into OpenGL textures.
@@ -24,6 +26,8 @@ STATUS_COLORS = {
 
 class Hud:
     def __init__(self) -> None:
+        self.preview = None
+        self.gesture = "none"
         pygame.font.init()
         self._font = pygame.font.Font(None, 24)
         self._small = pygame.font.Font(None, 20)
@@ -89,21 +93,65 @@ class Hud:
         glPushMatrix()
         glLoadIdentity()
 
+        navy = (0.05, 0.12, 0.19)
+        names = {"cube-1":"Mug", "sphere-1":"Camera", "pyramid-1":"Cactus"}
+        game = self.game
+        self._rect(10, 8, 206, 207 if game.phase == "free" else 92, navy, .91)
+        self._rect(792, 8, 200, 178, navy, .93)
+        if camera_status == CAMERA_ON and self.preview is not None:
+            glRasterPos2i(796, 156)
+            glDrawPixels(192, 144, GL_BGR, GL_UNSIGNED_BYTE, self.preview[::-1].copy())
+            self._text(self.gesture.upper(), 804, 161, (255,213,137) if self.gesture=="show hand" else (113,255,182))
+        else:
+            self._text("Starting..." if camera_status == CAMERA_ON else "C   Start camera", 817, 82)
+        self._rect(0, height-74, width, 74, navy, .94)
+        gold = (255, 213, 137)
+        self._rect(235, 8, 530, 95, navy, .94)
+        def center(text, y, tint=WHITE, small=False):
+            _, w, _ = self._texture(text, tint, small)
+            self._text(text, (width-w)/2, y, tint, small)
+
+        center(f"LAKESIDE MEMORY     /     ROUND {game.round:02d}     /     BEST {game.best}", 20, gold, True)
+        if game.phase == "ready":
+            title = "Practice here before starting"
+            subtitle = "Aim your index finger at an object. Pinch and move."
+            action = "SPACE   Start round    /    5 seconds to memorize"
+        elif game.phase == "study":
+            left = max(0, game.deadline-time.monotonic())
+            title = f"Memorize the scene     {ceil(left)}"
+            subtitle = "Remember where each object is and which way it leans."
+            action = "Watch the colors, positions and angles"
+            self._rect(235,99,530*left/game.seconds,4,(1,.72,.32))
+        elif game.phase == "result":
+            title = ("Reference" if game.compare else "Your scene") + f"     {game.score} / 100"
+            subtitle = "     ".join(f"{n}  {v}%" for n,v in zip(("Mug","Camera","Cactus"),game.scores))
+            action = "TAB   Compare scenes             SPACE   Next round"
+        elif game.phase == "play":
+            title = "Rebuild from memory"
+            subtitle = "Pinch to drag. Move a closed fist sideways to turn."
+            action = "Drag or use arrows     A / D or wheel to turn     ENTER   Check"
+        else:
+            title, subtitle, action = "Free play", "Pinch to drag, fist to rotate, spread to resize.", "SPACE   Start memory game"
+        center(title, 43)
+        center(subtitle, 73, (192,224,241), True)
+        center(action, 640, gold)
+        center("1   Mug       2   Camera       3   Cactus         /         F   Free play       C   Webcam       H   Help       Esc   Exit", 673, WHITE, True)
+
         # privacy badge (top left)
-        text = CAMERA_TEXT[camera_status]
-        _, tw, th = self._texture(text, WHITE, False)
+        text = CAMERA_TEXT[camera_status].split(" - ")[0]
+        _, tw, th = self._texture(text, WHITE, True)
         color = BADGE_COLORS.get(camera_status, UNAVAILABLE_COLOR)
         self._rect(12, 10, tw + 36, th + 12, color, 0.85)
         self._rect(20, 10 + (th + 12) / 2 - 5, 10, 10, (1, 1, 1), 1.0)  # status dot
-        self._text(text, 38, 16)
+        self._text(text, 38, 16, small=True)
 
         # selection line
-        label = f"Selected: {selected_id}" if selected_id else "Selected: nothing (press 1, 2, 3 or click)"
-        self._text(label, 20, 58, (200, 220, 255))
+        label = names.get(selected_id, "Point or click to select")
+        self._text(label, 20, 48, (200, 220, 255))
 
         # sensitivity sliders
-        self._text("Sensitivity", 20, 92, WHITE)
-        for slider in panel.sliders:
+        self._text("Sensitivity" if game.phase == "free" else "T   Reset scene", 20, 77, WHITE, small=True)
+        for slider in (panel.sliders if game.phase == "free" else ()):
             self._text(f"{slider.name} x{slider.value:.2f}", slider.x, slider.y - 18, (200, 200, 210), small=True)
             self._rect(slider.x, slider.y, slider.width, slider.height, (0.25, 0.27, 0.35), 0.9)
             self._rect(slider.x, slider.y, slider.width * slider.fraction, slider.height, (0.3, 0.6, 1.0), 0.95)
@@ -111,21 +159,29 @@ class Hud:
             self._rect(knob_x - 4, slider.y - 4, 8, slider.height + 8, (1, 1, 1), 1.0)
 
         # feedback message (bottom centre)
-        if message:
+        if message and game.phase == "free":
             msg_text, status = message
+            for key, name in names.items():
+                msg_text = msg_text.replace(key, name)
             _, mw, mh = self._texture(msg_text, WHITE, False)
             x = (width - mw) / 2
-            self._rect(x - 12, height - 52, mw + 24, mh + 14, (0.05, 0.06, 0.10), 0.85)
-            self._text(msg_text, x, height - 45, STATUS_COLORS.get(status, WHITE))
+            self._rect(x - 12, height - 113, mw + 24, mh + 14, (0.05, 0.06, 0.10), 0.85)
+            self._text(msg_text, x, height - 106, STATUS_COLORS.get(status, WHITE))
 
         # help panel (bottom left)
         if show_help:
-            top = height - 60 - 22 * len(HELP_LINES)
-            self._rect(12, top - 8, 560, 22 * len(HELP_LINES) + 14, (0.05, 0.06, 0.10), 0.75)
-            for i, line in enumerate(HELP_LINES):
+            lines = HELP_LINES if game.phase == "free" else (
+                "Point or click to select. Pinch and move, then release.",
+                "Turn using a fist moving sideways, A / D or the wheel.",
+                "Use R to reset one object or T to reset all.",
+                "Position earns 60 points and tilt earns 40 per object.",
+                "Enter checks your scene. Tab compares it with the original.",
+            )
+            top = height - 85 - 22 * len(lines)
+            self._rect(12, top - 8, 560, 22 * len(lines) + 14, (0.05, 0.06, 0.10), 0.75)
+            for i, line in enumerate(lines):
                 self._text(line, 20, top + 22 * i, (220, 220, 230), small=True)
-        else:
-            self._text("H = help", 20, height - 26, (170, 170, 180), small=True)
+
 
         glPopMatrix()
         glMatrixMode(GL_PROJECTION)
