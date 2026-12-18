@@ -4,3 +4,7 @@ __pycache__/
 .uv-cache/
 .uv-python/
 /models/*.task
+/models/*.part
+# User-created at run time: F12 captures and Ctrl+S free-play saves.
+/screenshots/
+/saves/

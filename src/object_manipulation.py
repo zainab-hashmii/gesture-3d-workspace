@@ -99,6 +99,34 @@ class ObjectManipulator:
         obj.position = np.clip(target, self._minimum, self._maximum)
         return self._bounded_result("translate", target, obj.position, "Workspace boundary reached.", "Object moved.")
 
+    def set_limits(self, minimum: ArrayLike, maximum: ArrayLike) -> None:
+        """Change the workspace box (the challenge uses a smaller, on-screen box)."""
+        minimum, maximum = vector3(minimum), vector3(maximum)
+        if np.any(minimum >= maximum):
+            raise ValueError("Workspace minimum must be below maximum on every axis.")
+        self._minimum, self._maximum = minimum, maximum
+
+    @property
+    def limits(self) -> tuple[np.ndarray, np.ndarray]:
+        return self._minimum.copy(), self._maximum.copy()
+
+    def place(self, position: ArrayLike) -> ActionResult:
+        """Set the selected object's absolute position, clamped to the workspace."""
+        obj = self.selected_object
+        if obj is None:
+            return self._no_selection("translate")
+        target = vector3(position)
+        obj.position = np.clip(target, self._minimum, self._maximum)
+        return self._bounded_result("translate", target, obj.position, "Workspace boundary reached.", "Object moved.")
+
+    def orient(self, rotation_degrees: ArrayLike) -> ActionResult:
+        """Set the selected object's absolute Euler angles (wrapped to 0-360)."""
+        obj = self.selected_object
+        if obj is None:
+            return self._no_selection("rotate")
+        obj.rotation = np.remainder(vector3(rotation_degrees), 360.0)
+        return ActionResult("rotate", "applied", "Object rotated.", self.selected_id)
+
     def rotate(self, delta_degrees: ArrayLike) -> ActionResult:
         obj = self.selected_object
         if obj is None:

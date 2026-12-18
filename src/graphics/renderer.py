@@ -186,7 +186,8 @@ def render_scene(controls):
         glPopMatrix()
 
 
-def draw_pointer(pointer_xy, width, height):
+def draw_pointer(pointer_xy, width, height, active=False):
+    """Hand cursor: white crosshair, gold crosshair + ring while grabbing."""
     if pointer_xy is None:
         return
 
@@ -215,7 +216,7 @@ def draw_pointer(pointer_xy, width, height):
     glPushMatrix()
     glLoadIdentity()
 
-    glColor3f(1, 1, 1)
+    glColor3f(*((1, .78, .30) if active else (1, 1, 1)))
     glLineWidth(2.0)
 
     size = 10
@@ -230,6 +231,13 @@ def draw_pointer(pointer_xy, width, height):
     glVertex2f(x, y + size)
 
     glEnd()
+
+    if active:
+        from math import cos, sin, pi
+        glBegin(GL_LINE_LOOP)
+        for i in range(24):
+            glVertex2f(x + 15 * cos(i * pi / 12), y + 15 * sin(i * pi / 12))
+        glEnd()
 
     # Restore original 3D matrices
     glPopMatrix()

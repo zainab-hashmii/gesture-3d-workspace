@@ -241,39 +241,78 @@ class CameraTests(unittest.TestCase):
         mocked.start()
         self.addCleanup(mocked.stop)
 
+    FRAME = np.zeros((30, 30, 3), dtype=np.uint8)
+
+    def warm(self, *later):
+        """Two valid warm-up frames (required before 'connected'), then `later`."""
+        self.camera.read.side_effect = [(True, self.FRAME)] * 2 + list(later)
+
     def test_missing_model_and_camera_open_failure(self):
-        with self.assertRaisesRegex(RuntimeError, "Download"):
+        with self.assertRaisesRegex(RuntimeError, "Download") as caught:
             with HandTrackingSession(model_path=self.model.with_name("missing.task")):
                 self.fail("Opened a session without a model")
-        self.cv2.VideoCapture.assert_not_called()
+        self.assertEqual(caught.exception.kind, "model_missing")
+        self.cv2.VideoCapture.assert_not_called()  # a model problem never touches the camera
         self.camera.isOpened.return_value = False
-        with self.assertRaisesRegex(RuntimeError, "Cannot open camera 3"):
-            with HandTrackingSession(3, self.model):
+        with self.assertRaisesRegex(RuntimeError, "Cannot open camera 3") as caught:
+            with HandTrackingSession(3, self.model, backend="dshow"):
                 self.fail("Opened an unavailable camera")
-        self.cv2.VideoCapture.assert_called_once_with(3)
+        self.assertEqual(caught.exception.kind, "open")
+        self.cv2.VideoCapture.assert_called_once_with(3, self.cv2.CAP_DSHOW)
         self.camera.release.assert_called_once()
+        self.tracker.close.assert_called_once()  # tracker made first, closed on failure
+
+    def test_auto_backend_tries_each_backend_and_reports_no_frames(self):
+        self.camera.read.return_value = (False, None)
+        with self.assertRaises(RuntimeError) as caught:
+            with HandTrackingSession(0, self.model, backend="auto", open_timeout=0.05):
+                self.fail("A camera without frames must not count as connected")
+        self.assertEqual(caught.exception.kind, "no_frames")
+        self.assertIn("sent no valid frames", str(caught.exception))
+        self.assertEqual(self.cv2.VideoCapture.call_count, 2)       # DSHOW, then MSMF
+        self.assertEqual(self.camera.release.call_count, 2)          # each handle released
+
+    def test_tracker_failure_is_distinct_from_camera_failure(self):
+        self.vision.HandLandmarker.create_from_options.side_effect = RuntimeError("bad model")
+        with self.assertRaises(RuntimeError) as caught:
+            with HandTrackingSession(0, self.model):
+                self.fail("Opened without a tracker")
+        self.assertEqual(caught.exception.kind, "tracker")
+        self.cv2.VideoCapture.assert_not_called()
 
     def test_failed_read_invalidates_and_closes_resources(self):
-        frame = np.zeros((30, 30, 3), dtype=np.uint8)
+        frame = self.FRAME
         self.cv2.flip.return_value = frame
-        self.camera.read.side_effect = [(True, frame), (False, None)]
+        self.warm((True, frame), (False, None))
         hand = pose(Gesture.PINCH)
         self.tracker.detect_for_video.return_value = SimpleNamespace(
             hand_landmarks=[[SimpleNamespace(x=x, y=y, z=z) for x, y, z in hand.landmarks]],
             handedness=[[SimpleNamespace(category_name=hand.handedness)]],
         )
-        with HandTrackingSession(0, self.model, GestureRecognizer(stable_frames=1)) as session:
+        with HandTrackingSession(0, self.model, GestureRecognizer(stable_frames=1),
+                                 backend="dshow", max_failed_reads=1) as session:
             self.assertEqual(session.read().result.gesture, Gesture.PINCH)
             failed = session.read()
             self.assertIsNone(failed.frame)
             self.assertIn("stopped delivering frames", failed.error)
+            self.assertEqual(failed.error_kind, "lost")
             self.assertFalse(failed.result.tracking_valid)
             self.assertEqual(failed.result.released, Gesture.PINCH)
         self.cv2.flip.assert_called_once_with(frame, 1)
         self.camera.release.assert_called_once()
         self.tracker.close.assert_called_once()
 
+    def test_brief_dropped_frames_are_tolerated(self):
+        self.cv2.flip.return_value = self.FRAME
+        self.warm((False, None), (False, None), (True, self.FRAME))
+        self.tracker.detect_for_video.return_value = SimpleNamespace(hand_landmarks=[], handedness=[])
+        with HandTrackingSession(0, self.model, backend="dshow", max_failed_reads=3) as session:
+            output = session.read()
+            self.assertIsNone(output.error)
+            self.assertIsNotNone(output.frame)
+
     def test_context_releases_camera_and_tracker_after_exception(self):
+        self.camera.read.return_value = (True, self.FRAME)
         with self.assertRaisesRegex(ValueError, "client error"):
             with HandTrackingSession(0, self.model):
                 raise ValueError("client error")
@@ -288,6 +327,7 @@ class CameraTests(unittest.TestCase):
         with HandTrackingSession(0, self.model) as session:
             failed = session.read()
             self.assertEqual(failed.error, "inference failed")
+            self.assertEqual(failed.error_kind, "inference")
             self.assertEqual(failed.result.gesture, Gesture.NONE)
         self.camera.release.assert_called_once()
         self.tracker.close.assert_called_once()
