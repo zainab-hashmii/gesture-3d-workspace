@@ -1,31 +1,48 @@
+"""On-screen interface drawn in 2D over the 3D scene.
+
+Everything is laid out on the fixed 1000 x 700 canvas (see layout.py), so it
+scales with the window. Decisions live elsewhere; this file only draws and
+reports which panel/button is under a point (so clicks and hand grabs on
+the HUD never reach the 3D objects).
+"""
 import time
 from math import ceil
-"""Part 4 on-screen interface: camera badge, feedback text, sliders, help panel.
-
-Draws in 2D on top of the 3D scene using pygame fonts turned into OpenGL textures.
-All decisions live in hci_logic.py; this file only draws.
-"""
 
 import pygame
 from OpenGL.GL import *
 
-from .hci_logic import CAMERA_OFF, CAMERA_ON, CAMERA_TEXT, HELP_LINES
+from .camera_controller import ACTIVE, ERROR, OFF, STARTING
+from .hci_logic import CAMERA_BADGE, FREE_HELP, PLAY_HELP, PRIVACY_NOTE
 
 WHITE = (255, 255, 255)
-BADGE_COLORS = {
-    CAMERA_ON: (0.10, 0.55, 0.25),
-    CAMERA_OFF: (0.35, 0.35, 0.40),
-}
-UNAVAILABLE_COLOR = (0.70, 0.25, 0.15)
+GOLD = (255, 213, 137)
+MUTED = (207, 195, 223)
+PEACH = (255, 218, 188)
+NAVY = (0.14, 0.102, 0.195)
 STATUS_COLORS = {
     "applied": (120, 230, 140),
     "limited": (255, 190, 80),
     "ignored": (255, 120, 110),
 }
+NAMES = {"cube-1": "Mug", "sphere-1": "Camera", "pyramid-1": "Cactus"}
+W, H = 1000, 700
+CAMERA_PANEL = pygame.Rect(792, 8, 200, 214)
+
+
+def wrap(text: str, limit: int) -> list[str]:
+    lines, line = [], ""
+    for word in text.split():
+        if line and len(line) + 1 + len(word) > limit:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    return lines + ([line] if line else [])
 
 
 class Hud:
     start_button = pygame.Rect(365, 487, 270, 54)
+
     def __init__(self) -> None:
         self.preview = None
         self.gesture = "none"
@@ -33,12 +50,28 @@ class Hud:
         self._font = pygame.font.Font(None, 24)
         self._small = pygame.font.Font(None, 20)
         self._cache: dict[tuple, tuple[int, int, int]] = {}
+        self._preview_tex = None
+        self.buttons: dict[str, pygame.Rect] = {}
+        self.panels: list[pygame.Rect] = []
+        self.game = None
 
-    # text helpers
+    # ---- hit testing ---------------------------------------------------------
+    def button_at(self, xy):
+        if xy is None:
+            return None
+        for name, rect in self.buttons.items():
+            if rect.collidepoint(xy):
+                return name
+        return None
+
+    def over_ui(self, xy) -> bool:
+        return xy is not None and any(r.collidepoint(xy) for r in self.panels)
+
+    # ---- primitives -----------------------------------------------------------
     def _texture(self, text: str, color, small: bool):
         key = (text, color, small)
         if key not in self._cache:
-            if len(self._cache) > 120:  # keep memory bounded
+            if len(self._cache) > 160:  # keep memory bounded
                 glDeleteTextures([t[0] for t in self._cache.values()])
                 self._cache.clear()
             font = self._small if small else self._font
@@ -54,8 +87,7 @@ class Hud:
             self._cache[key] = (tex, w, h)
         return self._cache[key]
 
-    def _text(self, text: str, x: float, y: float, color=WHITE, small: bool = False) -> int:
-        tex, w, h = self._texture(text, color, small)
+    def _quad(self, tex, x, y, w, h) -> None:
         glEnable(GL_TEXTURE_2D)
         glBindTexture(GL_TEXTURE_2D, tex)
         glColor4f(1, 1, 1, 1)
@@ -66,7 +98,15 @@ class Hud:
         glTexCoord2f(0, 1); glVertex2f(x, y + h)
         glEnd()
         glDisable(GL_TEXTURE_2D)
+
+    def _text(self, text: str, x: float, y: float, color=WHITE, small: bool = False) -> int:
+        tex, w, h = self._texture(text, color, small)
+        self._quad(tex, x, y, w, h)
         return w
+
+    def _center(self, text, cx, y, color=WHITE, small=False) -> None:
+        _, w, _ = self._texture(text, color, small)
+        self._text(text, cx - w / 2, y, color, small)
 
     @staticmethod
     def _rect(x, y, w, h, color, alpha=1.0) -> None:
@@ -78,194 +118,250 @@ class Hud:
         glVertex2f(x, y + h)
         glEnd()
 
-    def _results(self, game, camera_status, navy):
-        gold = (255, 213, 137)
-        muted = (207, 195, 223)
-        def centered(text, x, y, tint=WHITE, small=False):
-            _, w, _ = self._texture(text, tint, small)
-            self._text(text, x-w/2, y, tint, small)
+    def _panel(self, x, y, w, h, alpha=0.92) -> None:
+        self._rect(x, y, w, h, NAVY, alpha)
+        self.panels.append(pygame.Rect(x, y, w, h))
 
-        self._rect(0, 0, 1000, 96, navy)
-        self._rect(0, 432, 1000, 268, navy)
-        self._rect(495, 96, 10, 336, navy)
-        centered(f"LAKESIDE MEMORY     /     ROUND {game.round:02d}", 500, 20, gold)
-        self._text(CAMERA_TEXT[camera_status].split(" - ")[0], 20, 22, muted, small=True)
-        for x, label in ((15,"Original picture"),(505,"Your arrangement")):
-            self._rect(x, 55, 480, 41, (.23,.16,.28))
-            centered(label, x+240, 68)
-        elapsed = time.monotonic()-game.submitted_at
-        if elapsed < 1:
-            centered("Comparing positions and angles...",500,484,gold)
+    def _button(self, name, x, y, w, label) -> None:
+        rect = pygame.Rect(x, y, w, 26)
+        self.buttons[name] = rect
+        self._rect(x, y, w, 26, (0.33, 0.25, 0.42), 1)
+        self._rect(x, y + 24, w, 2, (1, .74, .35), 1)
+        self._center(label, x + w / 2, y + 6, WHITE, True)
+
+    def _draw_preview(self, x, y) -> None:
+        frame = self.preview
+        h, w = frame.shape[:2]
+        if self._preview_tex is None:
+            self._preview_tex = glGenTextures(1)
+        glBindTexture(GL_TEXTURE_2D, self._preview_tex)
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_BGR, GL_UNSIGNED_BYTE, frame.tobytes())
+        self._quad(self._preview_tex, x, y, 192, 144)
+
+    # ---- camera panel -----------------------------------------------------------
+    def _camera_panel(self, camera, hand_visible, preview_on) -> None:
+        x, y, w, _ = CAMERA_PANEL
+        self._panel(*CAMERA_PANEL)
+        state = camera.state
+        if state == ACTIVE and preview_on and self.preview is not None:
+            self._draw_preview(x + 4, y + 4)
+            label = self.gesture.upper() if hand_visible else "NO HAND DETECTED"
+            self._text(label, x + 10, y + 152, (113, 255, 182) if hand_visible else GOLD, True)
         else:
-            centered(f"Your score    {game.score} / 100       |       Best    {game.best} / 100",500,451,gold)
-            for i,(name,points,total) in enumerate(zip(("Mug","Camera","Cactus"),game.breakdown,game.scores)):
-                x = 22 + 322*i
-                self._rect(x, 491, 312, 95, (.22,.16,.28))
-                centered(f"{name}     {total}/100",x+156,505)
-                centered(f"Position  {points[0]}/60      Angle  {points[1]}/40",x+156,536,muted,True)
-                self._rect(x+21, 564, 270, 5, (.36,.28,.40))
-                self._rect(x+21, 564, 270*total/100, 5, (.98,.74,.36))
-            centered("Your score is the average of the three object scores.",500,602,muted,True)
-        centered("TAB   Enlarge original          SPACE   Next round          ESC   Exit",500,654,gold)
+            title = {OFF: "Camera off", STARTING: "Starting camera...",
+                     ACTIVE: "Camera active", ERROR: camera.title}[state]
+            color = {ERROR: (255, 150, 130), STARTING: GOLD}.get(state, WHITE)
+            title_lines = wrap(title, 19)[:2]
+            for i, line in enumerate(title_lines):
+                self._text(line, x + 10, y + 10 + 21 * i, color)
+            top = y + 16 + 21 * len(title_lines)
+            if state == ACTIVE:
+                detail = (f"{camera.detail}. " if camera.detail else "") + \
+                         ("Hand tracked." if hand_visible else "No hand detected: show one hand.") + \
+                         " Preview hidden (I)."
+            elif state == OFF:
+                detail = "Mouse and keyboard work. Press C or click Start to use hand tracking."
+            else:
+                detail = camera.detail or ""
+            room = (y + 178 - top) // 17
+            for i, line in enumerate(wrap(detail, 26)[:room]):
+                self._text(line, x + 10, top + 17 * i, MUTED, True)
+        label = {OFF: "Start  C", STARTING: "Cancel  C", ACTIVE: "Stop  C", ERROR: "Retry  C"}[state]
+        self._button("camera", x + 6, y + 182, 104, label)
+        self._button("next_camera", x + 116, y + 182, 78, f"Cam {camera.index}  K")
 
-    # draw
-    def draw(self, width, height, *, camera_status, selected_id, panel, message, show_help) -> None:
+    # ---- results ----------------------------------------------------------------
+    def _results(self, game, camera) -> None:
+        self._rect(0, 0, W, 96, NAVY)
+        self._rect(0, 432, W, 268, NAVY)
+        self._rect(495, 96, 10, 336, NAVY)
+        self.panels.extend([pygame.Rect(0, 0, W, 96), pygame.Rect(0, 432, W, 268)])
+        self._center(f"LAKESIDE MEMORY   /   ROUND {game.round:02d}   /   ATTEMPT {game.attempt}",
+                     500, 20, GOLD)
+        badge = CAMERA_BADGE[camera.state if camera.state != ACTIVE else "active"][0]
+        self._text(badge, 20, 22, MUTED, small=True)
+        for x, label in ((15, "Target (original)"), (505, "Your arrangement")):
+            self._rect(x, 55, 480, 41, (.23, .16, .28))
+            self._center(label, x + 240, 68)
+        if time.monotonic() - game.submitted_at < 0.8:
+            self._center("Comparing positions and angles...", 500, 484, GOLD)
+        else:
+            seconds = f"{game.completion_time:.1f} s" if game.completion_time is not None else "-"
+            self._center(f"Accuracy  {game.score} / 100        Time  {seconds}        Best  {game.best} / 100",
+                         500, 444, GOLD)
+            for i, r in enumerate(game.results):
+                x = 22 + 322 * i
+                self._rect(x, 470, 312, 136, (.22, .16, .28))
+                self._center(f"{r.name.capitalize()}   {r.total} / 100", x + 156, 478)
+                self._text(f"Position {r.position_points}/60   {r.distance:.2f} units off",
+                           x + 14, 504, MUTED, True)
+                self._text(f"Angle {r.angle_points}/40   {abs(r.angle_error):.0f}\u00b0 off",
+                           x + 14, 522, MUTED, True)
+                for j, tip in enumerate(r.suggestions[:2]):
+                    self._text(tip, x + 14, 546 + 18 * j, PEACH, True)
+                self._rect(x + 21, 594, 270, 5, (.36, .28, .40))
+                self._rect(x + 21, 594, 270 * r.total / 100, 5, (.98, .74, .36))
+            self._center("Accuracy is the mean object score; time is reported separately.",
+                         500, 616, MUTED, True)
+        self._center("R  Retry same layout      SPACE  Next round      TAB  Enlarge target      F  Free play",
+                     500, 654, GOLD)
+
+    # ---- main draw --------------------------------------------------------------
+    def draw(self, *, camera, hand_visible, selected_id, panel, message, show_help,
+             interaction, history, action_label, preview_on, now) -> None:
+        self.buttons, self.panels = {}, []
         glPushAttrib(GL_ALL_ATTRIB_BITS)
         glDisable(GL_LIGHTING)
         glDisable(GL_DEPTH_TEST)
         glEnable(GL_BLEND)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-
         glMatrixMode(GL_PROJECTION)
         glPushMatrix()
         glLoadIdentity()
-        glOrtho(0, width, height, 0, -1, 1)
+        glOrtho(0, W, H, 0, -1, 1)
         glMatrixMode(GL_MODELVIEW)
         glPushMatrix()
         glLoadIdentity()
-
-        navy = (0.14, 0.102, 0.195)
-        names = {"cube-1":"Mug", "sphere-1":"Camera", "pyramid-1":"Cactus"}
-        game = self.game
-        if game.phase == "result" and not game.compare:
-            self._results(game, camera_status, navy)
+        try:
+            self._draw(camera, hand_visible, selected_id, panel, message, show_help,
+                       interaction, history, action_label, preview_on, now)
+        finally:
             glPopMatrix()
             glMatrixMode(GL_PROJECTION)
             glPopMatrix()
             glMatrixMode(GL_MODELVIEW)
             glPopAttrib()
-            return
-        self._rect(10, 8, 206, 207 if game.phase == "free" else 92, navy, .91)
-        self._rect(792, 8, 200, 178, navy, .93)
-        if camera_status == CAMERA_ON and self.preview is not None:
-            glRasterPos2i(796, 156)
-            glDrawPixels(192, 144, GL_BGR, GL_UNSIGNED_BYTE, self.preview[::-1].copy())
-            self._text(self.gesture.upper(), 804, 161, (255,213,137) if self.gesture=="show hand" else (113,255,182))
-        else:
-            self._text("Starting..." if camera_status == CAMERA_ON else "C   Start camera", 817, 82)
-        self._rect(0, height-74, width, 74, navy, .94)
-        gold = (255, 213, 137)
-        self._rect(235, 8, 530, 95, navy, .94)
-        def center(text, y, tint=WHITE, small=False):
-            _, w, _ = self._texture(text, tint, small)
-            self._text(text, (width-w)/2, y, tint, small)
 
-        center(f"LAKESIDE MEMORY     /     ROUND {game.round:02d}     /     BEST {game.best}", 20, gold, True)
+    def _draw(self, camera, hand_visible, selected_id, panel, message, show_help,
+              interaction, history, action_label, preview_on, now) -> None:
+        game = self.game
+        if game.phase == "result" and not game.compare:
+            self._results(game, camera)
+            return
+        free = game.phase == "free"
+
+        # ---- status panel (top left) ----
+        self._panel(10, 8, 216, 232 if free else 112)
+        key = camera.state
+        if key == ACTIVE and not hand_visible:
+            key = "no_hand"
+        text, color = CAMERA_BADGE[key]
+        _, tw, th = self._texture(text, WHITE, True)
+        self._rect(16, 12, tw + 34, th + 10, color, 0.95)
+        self._rect(23, 12 + (th + 10) / 2 - 4, 8, 8, (1, 1, 1), 1.0)
+        self._text(text, 38, 17, small=True)
+        label = f"{NAMES[selected_id]} selected" if selected_id in NAMES else "Point or click to select"
+        obj = game.controls.selected_object
+        if obj is not None:
+            label += f"   {(obj.rotation[2] + 180) % 360 - 180:+.0f}\u00b0"
+        self._text(label, 18, 42, GOLD if action_label else (200, 220, 255))
+        self._text(action_label or "Idle", 18, 66, (113, 255, 182) if action_label else MUTED, True)
+        modes = interaction.mode_text()
+        self._text(modes or "Precision off   Snap off", 18, 84, GOLD if modes else MUTED, True)
+        undo, redo = history.counts()
+        self._text(f"Undo {undo}   Redo {redo}", 128, 66, MUTED, True)
+        if free:
+            for slider in panel.sliders:
+                self._text(f"{slider.name} x{slider.value:.2f}", slider.x, slider.y - 18, (200, 200, 210), small=True)
+                self._rect(slider.x, slider.y, slider.width, slider.height, (0.25, 0.27, 0.35), 0.9)
+                self._rect(slider.x, slider.y, slider.width * slider.fraction, slider.height, (0.3, 0.6, 1.0), 0.95)
+                knob_x = slider.x + slider.width * slider.fraction
+                self._rect(knob_x - 4, slider.y - 4, 8, slider.height + 8, (1, 1, 1), 1.0)
+
+        self._camera_panel(camera, hand_visible, preview_on)
+
+        # ---- title panel (top centre) ----
+        self._panel(235, 8, 530, 96, 0.94)
+        self._center(f"LAKESIDE MEMORY   /   ROUND {game.round:02d}   /   BEST {game.best}", 500, 16, GOLD, True)
         if game.phase == "ready":
-            title = "Lakeside Memory"
-            subtitle = "Match the scene from memory"
-            action = "Click Start Game or press Space"
+            title, subtitle, action = ("Lakeside Memory", "Match the scene from memory",
+                                       "Click Start Game or press Space")
         elif game.phase == "shuffle":
-            title = "Shuffling..."
-            subtitle = "Get ready to put the objects back."
-            action = "Wait for the objects to settle"
+            title, subtitle, action = ("Shuffling...", "Get ready to put the objects back.",
+                                       "Wait for the objects to settle")
         elif game.phase == "study":
-            left = max(0, game.deadline-time.monotonic())
-            title = f"Memorize the scene     {ceil(left)}"
+            left = max(0, game.deadline - now)
+            title = f"PREVIEW   Memorize the scene   {ceil(left)}"
             subtitle = "Remember where each object is and which way it leans."
-            action = "Watch the colors, positions and angles"
-            self._rect(235,99,530*left/game.seconds,4,(1,.72,.32))
+            action = "ENTER  Start reconstruction now"
+            self._rect(235, 100, 530 * left / game.seconds, 4, (1, .72, .32))
         elif game.phase == "result":
-            title = ("Reference" if game.compare else "Your scene") + f"     {game.score} / 100"
-            subtitle = "     ".join(f"{n}  {v}%" for n,v in zip(("Mug","Camera","Cactus"),game.scores))
-            action = "TAB   Back to comparison             SPACE   Next round"
+            title = f"Target (enlarged)   {game.score} / 100"
+            subtitle = "     ".join(f"{r.name.capitalize()} {r.total}" for r in game.results)
+            action = "TAB  Back to comparison      R  Retry      SPACE  Next round"
         elif game.phase == "play":
-            title = "Match the original positions and angles"
-            subtitle = "Point to select. Pinch to drag. Release to drop. Slide a fist to turn."
-            action = "Mouse drag or arrows to move     A / D or wheel to turn     ENTER   Check"
+            elapsed = game.elapsed(now) or 0.0
+            title = f"RECONSTRUCT   {int(elapsed // 60)}:{elapsed % 60:04.1f}"
+            subtitle = "Point to select. Pinch to drag. Open to drop. Fist to turn."
+            action = "ENTER  Submit      Mouse drag / arrows move      A / D or wheel turn"
         else:
-            title, subtitle, action = "Free play", "Pinch to drag, fist to rotate, spread to resize.", "SPACE   Start memory game"
+            title, subtitle, action = ("Free play", "Pinch to drag, fist to tilt, spread to resize.",
+                                       "SPACE  Start memory game      Ctrl+S save      Ctrl+O load")
         if game.phase == "play" and game.fist is not None:
             subtitle = {
-                "twist": "Twist your fist to turn. Open your hand to finish.",
-                "slide": "Slide left for anticlockwise, right for clockwise.",
+                "twist": "Twisting: turn your fist. Open your hand to finish.",
+                "slide": "Sliding: left = anticlockwise, right = clockwise.",
             }.get(game.turn_mode, "Twist or slide your fist. Open your hand to finish.")
-        center(title, 43)
-        center(subtitle, 73, (255,218,188), True)
-        center(action, 640, gold)
-        center("1   Mug       2   Camera       3   Cactus         /         F   Free play       C   Webcam       H   Help       Esc   Exit", 673, WHITE, True)
+        self._center(title, 500, 40)
+        self._center(subtitle, 500, 70, PEACH, True)
 
-        # privacy badge (top left)
-        text = CAMERA_TEXT[camera_status].split(" - ")[0]
-        _, tw, th = self._texture(text, WHITE, True)
-        color = BADGE_COLORS.get(camera_status, UNAVAILABLE_COLOR)
-        self._rect(12, 10, tw + 36, th + 12, color, 0.85)
-        self._rect(20, 10 + (th + 12) / 2 - 5, 10, 10, (1, 1, 1), 1.0)  # status dot
-        self._text(text, 38, 16, small=True)
+        # ---- bottom bar ----
+        self._panel(0, H - 74, W, 74, 0.94)
+        self._center(action, 500, 640, GOLD)
+        self._center("1 2 3 select    Ctrl+Z / Ctrl+Y undo / redo    P precision    G / L snap    "
+                     "C camera    H help    F free play", 500, 673, WHITE, True)
 
-        # selection line
-        label = names.get(selected_id, "Point or click to select")
-        if game.phase == "play" and selected_id is not None:
-            angle = game.controls.selected_object.rotation[2]
-            label += f"    {(angle+180)%360-180:+.0f} deg"
-        self._text(label, 20, 48, gold if game.fist is not None else (200, 220, 255))
-
-        # sensitivity sliders
-        self._text("Sensitivity" if game.phase == "free" else "T   Reset scene", 20, 77, WHITE, small=True)
-        for slider in (panel.sliders if game.phase == "free" else ()):
-            self._text(f"{slider.name} x{slider.value:.2f}", slider.x, slider.y - 18, (200, 200, 210), small=True)
-            self._rect(slider.x, slider.y, slider.width, slider.height, (0.25, 0.27, 0.35), 0.9)
-            self._rect(slider.x, slider.y, slider.width * slider.fraction, slider.height, (0.3, 0.6, 1.0), 0.95)
-            knob_x = slider.x + slider.width * slider.fraction
-            self._rect(knob_x - 4, slider.y - 4, 8, slider.height + 8, (1, 1, 1), 1.0)
-
-        # feedback message (bottom centre)
-        if message and game.phase == "free":
+        # ---- feedback message (just above the bar) ----
+        if message:
             msg_text, status = message
-            for key, name in names.items():
-                msg_text = msg_text.replace(key, name)
+            for key_id, name in NAMES.items():
+                msg_text = msg_text.replace(key_id, name)
             _, mw, mh = self._texture(msg_text, WHITE, False)
-            x = (width - mw) / 2
-            self._rect(x - 12, height - 113, mw + 24, mh + 14, (0.05, 0.06, 0.10), 0.85)
-            self._text(msg_text, x, height - 106, STATUS_COLORS.get(status, WHITE))
+            # With help open (bottom left), centre the message in the space beside it.
+            x = (W - mw) / 2 if not show_help else max(492, (492 + W - mw) / 2)
+            self._rect(x - 12, H - 108, mw + 24, mh + 12, (0.05, 0.06, 0.10), 0.85)
+            self._text(msg_text, x, H - 102, STATUS_COLORS.get(status, WHITE))
 
-        # help panel (bottom left)
+        # ---- help (bottom left) ----
         if show_help:
-            lines = HELP_LINES if game.phase == "free" else (
-                "Keep your whole hand in view. Green lines mean tracking is active.",
-                "Aim your index finger at an object until its base glows yellow.",
-                "Pinch thumb and index finger, move your hand, then release.",
-                "Twist your fist or slide it left to turn anticlockwise. A also turns left.",
-                "Use R to reset one object or T to reset all.",
-                "Position earns 60 points and tilt earns 40 per object.",
-                "Enter compares both scenes. Tab enlarges the original.",
-            )
-            top = height - 85 - 22 * len(lines)
-            self._rect(12, top - 8, 560, 22 * len(lines) + 14, (0.05, 0.06, 0.10), 0.75)
+            lines = (FREE_HELP if free else PLAY_HELP) + (PRIVACY_NOTE,)
+            top = H - 86 - 19 * len(lines)
+            self._rect(10, top - 8, 470, 19 * len(lines) + 12, (0.05, 0.06, 0.10), 0.86)
+            self.panels.append(pygame.Rect(10, top - 8, 470, 19 * len(lines) + 12))
             for i, line in enumerate(lines):
-                self._text(line, 20, top + 22 * i, (220, 220, 230), small=True)
-
+                self._text(line, 18, top + 19 * i, (225, 225, 235), small=True)
 
         if game.phase == "ready":
-            self._rect(0, 0, width, height, (.02,.06,.12), .64)
-            self._rect(204, 119, 600, 480, (.02,.04,.09), .45)
-            self._rect(200, 110, 600, 480, navy)
-            self._rect(200, 110, 600, 5, (1,.76,.39))
-            center("L A K E S I D E    /    M E M O R Y", 140, gold)
-            center("Study the scene for 5 seconds.", 178)
-            center("After the shuffle, match each object's position and angle.", 204)
-            self._rect(228, 243, 544, 197, (.225,.155,.26))
-            center("Keep your hand in view. Green lines mean tracking is active.", 258, (159,241,213), True)
-            steps = (
-                ("Select", "Point with your index finger until the base turns yellow."),
-                ("Move", "Pinch your thumb and index finger together and drag."),
-                ("Drop", "Separate your fingers to leave the object in place."),
-                ("Rotate", "Twist or slide a fist. Open your hand to finish."),
-                ("Check", "Press Enter to compare both scenes and see your score."),
-            )
-            for i, (label, detail) in enumerate(steps):
-                y = 292 + i*28
-                self._text(label, 247, y, gold, small=True)
-                self._text(detail, 327, y, WHITE, small=True)
-            center("Left-drag to move. Right-drag, scroll or press A / D to rotate.", 454, (255,218,188), True)
-            button = self.start_button
-            hover = button.collidepoint(pygame.mouse.get_pos())
-            self._rect(*button, (1,.87,.57) if hover else (1,.74,.35))
-            center("Start Game", 506, (14,32,50))
-            center("SPACE   Start       /       ESC   Exit", 558, (255,218,188), True)
+            self._ready_card()
 
-        glPopMatrix()
-        glMatrixMode(GL_PROJECTION)
-        glPopMatrix()
-        glMatrixMode(GL_MODELVIEW)
-        glPopAttrib()
+    def _ready_card(self) -> None:
+        self._rect(0, 0, W, H, (.02, .06, .12), .64)
+        self._rect(204, 119, 600, 480, (.02, .04, .09), .45)
+        self._rect(200, 110, 600, 480, NAVY)
+        self._rect(200, 110, 600, 5, (1, .76, .39))
+        self.panels.append(pygame.Rect(0, 0, W, H))
+        self._center("L A K E S I D E    /    M E M O R Y", 500, 140, GOLD)
+        self._center("1  Preview the target.   2  Rebuild it.   3  Submit.", 500, 178)
+        self._center("Accuracy and time are scored separately.", 500, 204)
+        self._rect(228, 243, 544, 197, (.225, .155, .26))
+        self._center("Keep one hand in view. Green lines mean tracking is active.", 500, 258, (159, 241, 213), True)
+        steps = (
+            ("Select", "Point with your index finger at an object."),
+            ("Move", "Pinch thumb and index together and move your hand."),
+            ("Drop", "Open your fingers. Ctrl+Z undoes the last move."),
+            ("Rotate", "Twist or slide a fist. Open your hand to finish."),
+            ("Submit", "Press Enter to compare both scenes."),
+        )
+        for i, (label, detail) in enumerate(steps):
+            y = 292 + i * 28
+            self._text(label, 247, y, GOLD, small=True)
+            self._text(detail, 327, y, WHITE, small=True)
+        self._center("No camera? Left-drag moves, right-drag / wheel / A D turn.", 500, 454, PEACH, True)
+        button = self.start_button
+        self.buttons["start"] = button
+        self._rect(*button, (1, .74, .35))
+        self._center("Start Game", 500, 506, (14, 32, 50))
+        self._center("SPACE  Start      F  Free play      ESC  Exit", 500, 558, PEACH, True)

@@ -4,6 +4,173 @@ CS-337 HCI & Computer Graphics · Part 3, Object Manipulation & Transformations 
 
 Select and transform cubes, spheres, and pyramids through one controller shared by gesture and manual inputs. The standalone terminal demo plays a simulated gesture session and prints feedback, object poses, and a model matrix. It runs with Python 3.12 and NumPy.
 
+## Lakeside Memory app (main demo)
+
+`demo_gesture_workspace.py` (window title "Lakeside Memory | Hand Tracking") shows a
+lakeside scene with a mug, a camera and a cactus. It has a **free-play** sandbox and a
+**memory challenge**. Hand gestures, mouse and keyboard all drive the same objects, and
+mouse/keyboard work at all times, with or without a camera.
+
+### Install (Windows, verified on this machine with Python 3.12.7)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-graphics.txt -r requirements-tracking.txt
+```
+
+The hand model (`models/hand_landmarker.task`, about 7.8 MB, from Google's official
+MediaPipe bucket) is **not** in Git. The first time the camera starts, the app downloads it
+once, shows progress in the camera panel, and saves it atomically. If the download fails it is
+not retried automatically; press **C** to try again. To fetch it in advance instead:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from src.hand_tracking import DEFAULT_MODEL; from src.model_download import download_model; download_model(DEFAULT_MODEL)"
+```
+
+### Launch
+
+Double-click `Start Lakeside Studio.cmd`, or from PowerShell in the project folder:
+
+```powershell
+& '.\Start Lakeside Studio.cmd'
+```
+
+The launcher always uses `.venv\Scripts\python.exe` and forwards options:
+
+| Option | Effect |
+| --- | --- |
+| `--camera N` | Webcam index (default 0). **K** also cycles 0-3 in the app. |
+| `--backend auto\|dshow\|msmf\|any` | OpenCV backend. `auto` tries DirectShow, then Media Foundation. |
+| `--no-camera` | Start with the camera off (mouse/keyboard only). |
+| `--no-preview` | Hide the small webcam preview (**I** toggles it). |
+| `--no-download` | Never download the model; report "Hand model missing" instead. |
+| `--model PATH` | Use another `hand_landmarker.task`. |
+
+### Camera states
+
+The top-left badge always shows a text label next to its colour:
+
+| Badge | Meaning |
+| --- | --- |
+| CAMERA OFF | Camera released. Press **C** or click **Start**. |
+| STARTING CAMERA | Worker is downloading/loading the model or opening the camera. The window stays responsive; **C** cancels. |
+| HAND TRACKED | Valid frames are arriving and a hand is detected. |
+| NO HAND DETECTED | Camera works, but no hand is in view. |
+| CAMERA ERROR | The camera panel names the cause: *Hand model missing*, *Model download failed*, *Hand tracker failed to start*, *Camera could not be opened*, *Camera sent no frames*, *Camera stopped sending frames*. **C**/**Retry** tries again; **K** switches camera. |
+
+A camera only counts as connected after it delivers valid frames, not just when it "opens".
+There is at most one camera worker and one capture handle. Stop, retry, camera switching and
+closing the window all release the camera (checked by opening the camera from another process
+while the app showed Camera off).
+
+### Controls
+
+| Input | Free play | Challenge (reconstruct) |
+| --- | --- | --- |
+| Point (index finger) | Select object under fingertip | same |
+| Pinch + move, open to drop | Drag (anchored at pinch start) | same |
+| Fist (hold ~0.3 s) | Tilt in 3D | Turn: twist the fist, or slide left = anticlockwise, right = clockwise |
+| Spread (hold ~0.3 s) / V sign | Resize / reset object | - |
+| Left-drag / right-drag / wheel | Move / turn / turn | same |
+| 1 2 3 | Select mug / camera / cactus | same |
+| Arrows, Q/E | Move X/Y, depth | Arrows move |
+| W/S, A/D | Tilt, spin | A/D turn (A = anticlockwise) |
+| + / - | Resize | - |
+| R / T | Reset selected / all (to defaults) | Reset selected / all (to the scrambled start) |
+| Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) | Undo, redo | same |
+| P | Precision mode (x0.3 motion, 0.05 / 2 deg key steps) | same |
+| G / L | Grid snap (0.25 units) / angle snap (15 deg) | same |
+| Esc | Cancel the drag/turn in progress (restores its start); if nothing is active, quit | same |
+| Ctrl+S / Ctrl+O | Save / load `saves/free_play_scene.json` | - |
+| Z/X, V/B, N/M or sliders | Move/rotate/resize sensitivity | - |
+| Enter | - | Preview: start now. Reconstruct: submit |
+| Space / F / H / C / K / I / F12 | New challenge / free play / help / camera on-off / next camera / preview on-off / save a screenshot to `screenshots/` | |
+
+**Key conflicts resolved:** Esc used to quit immediately. It now cancels an active
+manipulation first and quits only when nothing is active. A/D turn the on-screen lean in the
+challenge, but spin around the vertical axis in free play (unchanged from before). The help
+panel (**H**) is generated from the same tables as this list.
+
+### Undo/redo rules
+
+- One continuous pinch drag, mouse drag, fist turn, tilt or resize = **one** undo step.
+- Repeated key presses or wheel clicks of the same kind on the same object within 1 s merge
+  into one step.
+- Reset (R/T, V sign) and loading a scene are single undoable steps.
+- Any new action clears redo. Actions that change nothing are not recorded.
+- Ctrl+Z during a drag cancels that drag (same as Esc).
+- Mode toggles (P/G/L) are not undoable; they never move objects.
+- History is cleared when a new round, a retry or free play starts, so undo never crosses
+  between the challenge and free play.
+
+### Memory challenge
+
+1. **Preview**: the target arrangement with a 5 s countdown (Enter starts early).
+2. **Shuffle**: the props animate to a scrambled start. Every prop changes column, so the
+   start can never already score above 40.
+3. **Reconstruct**: the timer starts here. Move and turn the props.
+4. **Submit** with Enter. The timer stops.
+5. **Results**: target and your arrangement side by side, accuracy, time, best accuracy, and
+   per-object feedback. **R** retries the same target (preview shown again, attempt number
+   goes up), **Space** starts a new round, **Tab** enlarges the target.
+
+Scoring uses scene data, not pixels (`src/scoring.py`). Only X/Y position and the Z-axis
+lean can be changed in the challenge, so only those are scored.
+
+- Position error = X/Y distance in world units. Full credit within 0.15; zero at 2.0
+  (75% of the 2.65-unit spacing between target columns); linear in between. 60 points.
+- Angle error = shortest signed difference (350 deg vs 10 deg = 20 deg). Full credit within
+  5 deg, zero at 90 deg. 40 points. None of the props look the same when rotated, so each has
+  one correct angle (the scorer supports a symmetry order for future props).
+- Accuracy = mean of the three object scores, clamped to 0-100. An exact answer scores 100.
+  Time is reported separately and never affects accuracy.
+- Suggestions use the user's view: +X is screen right, +Y is up, and a positive angle
+  is anticlockwise (e.g. "Move the mug slightly left", "Rotate the camera clockwise about 20 deg").
+
+The game is a reconstruction task. No claim is made that it improves memory or spatial
+reasoning; that would need a user study.
+
+### Save and load (free play)
+
+Ctrl+S writes `saves/free_play_scene.json` (schema `lakeside-scene`, version 1,
+kind `free_play`, with each object's id, type, position, rotation and scale) through a
+temporary file and an atomic rename. Ctrl+O validates everything (schema, version, kind,
+known ids and matching types, finite numbers, workspace bounds, scale limits, no
+duplicates or missing objects) before changing anything. A bad file leaves the scene untouched.
+Challenge targets and results are never saved in this format.
+
+### Camera troubleshooting
+
+1. Read the camera panel title. *Hand model missing / download failed* is not a camera
+   problem: check the internet connection or download the model as shown above.
+2. Close the app and run the diagnostic. It tests indices 0-2 on DirectShow, Media
+   Foundation and the default backend, and requires real frames. Frames are never saved.
+   ```powershell
+   .\.venv\Scripts\python.exe tools\camera_probe.py
+   ```
+3. *Camera could not be opened*: wrong index or no device. Press **K**, or use the index the
+   probe reports with `--camera N`.
+4. *Camera sent no frames*: another app (Teams, Zoom, Camera, a browser tab) may hold the
+   camera; close its video. Or Windows may be blocking access: open **Settings > Privacy &
+   security > Camera** and turn on **Camera access**, **Let apps access your camera** and
+   **Let desktop apps access your camera**. The app never changes these settings itself.
+5. Very dark frames in the probe usually mean a closed lens cover or privacy shutter.
+6. If one backend misbehaves, force the other: `--backend msmf` or `--backend dshow`.
+
+### Known limitations
+
+- Webcam landmarks give no metric depth. Pinch moves objects in the screen plane only, and
+  depth uses Q/E. "Hand tracked" means MediaPipe found a hand; it is not a calibrated
+  confidence.
+- Gesture timing constants (One Euro filter, 3-frame release grace, ~0.3 s fist/spread
+  hold) were chosen for the ~17 fps measured on this laptop and are not user-tested.
+- A hand resting in view can still point-select objects, and a pinch needs no hold time.
+  Undo exists for exactly these accidents, and the camera can be turned off with **C**.
+- Window resizing letterboxes the fixed 1000x700 artwork, so text is magnified, not re-laid out.
+- The F12 screenshot includes the webcam preview if it is visible. Press **I** first to hide it.
+
+See `docs/TEST_RESULTS.md` for what has and has not been verified on real hardware.
+
 ## Run from the repository root
 
 With Python 3.12 available on PATH, use PowerShell:
@@ -331,6 +498,11 @@ pick_at_preview_xy(pointer_xy, controls)
 The second function accepts normalized webcam coordinates and allows integration with the hand tracking module.
 
 ## Experimental Hand Gesture Integration
+
+> **Historical section.** `demo_gesture_workspace.py` has since become the
+> Lakeside Memory app. Its current setup, controls and camera behaviour are
+> documented in [Lakeside Memory app](#lakeside-memory-app-main-demo) at the top
+> of this README; the notes below describe the earlier integration milestone.
 
 A separate integration demo connects the graphics, hand tracking and object manipulation modules.
 

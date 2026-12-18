@@ -59,6 +59,8 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual([sum(pair) for pair in self.game.breakdown], self.game.scores)
 
     def test_turn_survives_brief_pinch_then_snaps_on_release(self):
+        # Snapping on release is now an explicit user toggle (angle snap, 15 deg).
+        self.game.angle_snap = 15
         self.game.tick(17)
         self.controls.select("0")
         obj = self.controls.selected_object

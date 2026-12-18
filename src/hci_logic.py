@@ -8,16 +8,16 @@ from dataclasses import dataclass
 
 from .object_manipulation import ActionResult, ObjectManipulator, Sensitivity
 
-# camera status
-CAMERA_ON = "on"
-CAMERA_OFF = "off"
-CAMERA_UNAVAILABLE = "unavailable"
-
-CAMERA_TEXT = {
-    CAMERA_ON: "CAMERA ON - video is processed on this computer and never saved",
-    CAMERA_OFF: "CAMERA OFF - using keyboard and mouse (press C to turn on)",
-    CAMERA_UNAVAILABLE: "CAMERA UNAVAILABLE - using keyboard and mouse (press C to retry)",
+# Camera badge: the camera_controller state plus "no hand" while active.
+# Every colour is paired with text, so status never relies on colour alone.
+CAMERA_BADGE = {
+    "off": ("CAMERA OFF", (0.35, 0.35, 0.40)),
+    "starting": ("STARTING CAMERA", (0.62, 0.47, 0.12)),
+    "active": ("HAND TRACKED", (0.10, 0.55, 0.25)),
+    "no_hand": ("NO HAND DETECTED", (0.20, 0.42, 0.55)),
+    "error": ("CAMERA ERROR", (0.70, 0.25, 0.15)),
 }
+PRIVACY_NOTE = "Video is processed on this computer only. Nothing is recorded or uploaded."
 
 
 # feedback
@@ -124,31 +124,48 @@ ROTATE_STEP = 10
 SCALE_STEP = 0.1
 
 # Key names are the ones returned by pygame.key.name().
-HELP_LINES = (
-    "1 / 2 / 3   select mug / camera / cactus   (or click an object)",
-    "Arrow keys  move object        Q / E  move back / forward",
-    "W A S D     rotate object      + / -  resize",
-    "R reset selected   T reset all   Esc quit",
-    "C camera on/off     H show/hide this help",
-    "Sensitivity: drag sliders, or Z/X move, V/B rotate, N/M resize",
+# Help text is generated from these tables so it always matches the code.
+COMMON_HELP = (
+    "Hand: point = select   pinch + move = drag   open = drop",
+    "1 2 3 select   Arrows move   Ctrl+Z undo   Ctrl+Y redo",
+    "P precision   G grid snap   L angle snap   Esc cancel drag",
+    "C camera on/off   K next camera   I preview   H help",
 )
+FREE_HELP = COMMON_HELP + (
+    "Fist = tilt   spread = resize   V sign = reset object",
+    "Q/E depth   W/S/A/D tilt/spin   Wheel turn   + / - size",
+    "R reset object   T reset all   Ctrl+S save   Ctrl+O load",
+    "Sliders: drag, or Z/X move, V/B rotate, N/M resize",
+    "Space start challenge   Esc (idle) quit",
+)
+PLAY_HELP = COMMON_HELP + (
+    "Fist: twist, or slide left = anticlockwise / right = clockwise",
+    "A / D or wheel turn   Right-drag turn   Left-drag move",
+    "R reset object   T reset all   Enter submit",
+    "Score: position 60 + angle 40 per object (see README)",
+    "F free play   Esc (idle) quit",
+)
+HELP_LINES = FREE_HELP
 
 
-def keyboard_action(key: str, controls: ObjectManipulator) -> ActionResult | None:
-    """Run a fallback key on the controller. None means the key is not ours."""
+def keyboard_action(key: str, controls: ObjectManipulator, *, move_step: float = MOVE_STEP,
+                    rotate_step: float = ROTATE_STEP) -> ActionResult | None:
+    """Run a fallback key on the controller. None means the key is not ours.
+    Precision mode passes smaller steps; snapping passes one grid step."""
     ids = {"1": "cube-1", "2": "sphere-1", "3": "pyramid-1"}
     if key in ids:
         return controls.select(ids[key])
+    m, t = move_step, rotate_step
     moves = {
-        "left": (-MOVE_STEP, 0, 0), "right": (MOVE_STEP, 0, 0),
-        "up": (0, MOVE_STEP, 0), "down": (0, -MOVE_STEP, 0),
-        "e": (0, 0, MOVE_STEP), "q": (0, 0, -MOVE_STEP),
+        "left": (-m, 0, 0), "right": (m, 0, 0),
+        "up": (0, m, 0), "down": (0, -m, 0),
+        "e": (0, 0, m), "q": (0, 0, -m),
     }
     if key in moves:
         return controls.translate(moves[key])
     turns = {
-        "w": (ROTATE_STEP, 0, 0), "s": (-ROTATE_STEP, 0, 0),
-        "a": (0, -ROTATE_STEP, 0), "d": (0, ROTATE_STEP, 0),
+        "w": (t, 0, 0), "s": (-t, 0, 0),
+        "a": (0, -t, 0), "d": (0, t, 0),
     }
     if key in turns:
         return controls.rotate(turns[key])
