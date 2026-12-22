@@ -40,6 +40,8 @@ class GestureResult:
     distance: float | None = None
     confirming: bool = False
     palm_angle: float | None = None
+    candidate: Gesture | None = None
+    palm_uncertain: bool = False
 
     @property
     def tracking_valid(self) -> bool:
@@ -78,20 +80,20 @@ class GestureRecognizer:
         curled = [a >= 65 for a in pip]
         thumb_gap = np.linalg.norm(points[4] - points[8]) / palm
         if self.screen_pinch:
-            # Folded fingers can put the thumb and index tip together, too.
-            # Check the other fingers before interpreting that overlap as a grab.
-            if pip[0] >= 58 and sum(a >= 55 for a in pip[1:]) >= 2 and not any(straight[1:]):
-                self._pinching = False
-                return Gesture.FIST
             # Depth estimates jitter when two fingertips overlap in a webcam frame.
             span = max(np.linalg.norm(points[9,:2]-points[0,:2]),
                        np.linalg.norm(points[5,:2]-points[17,:2]), 1e-6)
             thumb_gap = np.linalg.norm(points[4,:2]-points[8,:2]) / span
         limit = self.pinch_exit if self._pinching else self.pinch_enter
-        self._pinching = thumb_gap <= limit and (pip[0] <= 80 or (self.screen_pinch and not all(curled)))
+        # A true pinch keeps the index out of the palm or other fingers open.
+        # A folded thumb can overlap a tucked index in a projected fist.
+        tucked = pip[0]>=58 and sum(a>=55 for a in pip[1:])>=2 and not any(straight[1:])
+        index_out = np.linalg.norm(points[8,:2]-points[0,:2]) > np.linalg.norm(points[6,:2]-points[0,:2]) + .08*palm
+        eligible = (not tucked or index_out) if self.screen_pinch else pip[0]<=80
+        self._pinching = thumb_gap<=limit and eligible
         if self._pinching:
             return Gesture.PINCH
-        if all(curled):
+        if all(curled) or (self.screen_pinch and tucked):
             return Gesture.FIST
         if straight[0] and all(curled[1:]):
             return Gesture.POINT
@@ -159,11 +161,16 @@ class GestureRecognizer:
         # An upright fist tilted left has a positive, anticlockwise angle.
         dx, dy = points[[5,9,13,17], :2].mean(axis=0) - points[0,:2]
         tilt = None
-        if self._active == Gesture.FIST and np.hypot(dx,dy) > .52*palm:
-            tilt = float(np.degrees(np.arctan2(-dx,-dy)))
+        if self._active in (Gesture.PINCH,Gesture.FIST):
+            # Reject foreshortened and edge-on palms in the mirrored image.
+            wx, wy = points[5,:2] - points[17,:2]
+            if np.hypot(dx,dy) > .52*palm and abs(dx*wy-dy*wx) > .23*palm*palm:
+                tilt = float(np.degrees(np.arctan2(-dx,-dy)))
         return GestureResult(
             timestamp_ms, hand, self._active, activated, released,
             pointer, position, distance,
             palm_angle=tilt,
+            candidate=raw,
+            palm_uncertain=self._active == Gesture.FIST and tilt is None,
             confirming=raw not in NEUTRAL and self._frames < self.stable_frames,
         )

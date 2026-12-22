@@ -1,471 +1,538 @@
-"""Lakeside Memory | Hand Tracking.
-
-A gesture-controlled 3D memory challenge plus a free-play sandbox. Hand
-tracking runs on a background thread (src/camera_controller.py); every
-scene change happens here, on the render thread. Mouse and keyboard work
-at all times, with or without a camera.
-
-    .venv\\Scripts\\python.exe demo_gesture_workspace.py [--camera N] [--backend auto|dshow|msmf|any]
-                                                  [--no-camera] [--no-preview] [--no-download]
-"""
+"""Launch Lakeside Studio."""
 
 import argparse
-from datetime import datetime
+from math import hypot
 from pathlib import Path
 import time
-import traceback
 
-import pygame
-from pygame.locals import DOUBLEBUF, OPENGL, RESIZABLE
-from OpenGL.GL import *
+import pygame as pg
+from OpenGL.GL import glReadPixels, GL_RGB, GL_UNSIGNED_BYTE
 
-from src.camera_controller import ACTIVE, ERROR, OFF, CameraController
-from src.gesture_control import GestureControl
-from src.gesture_mapper import GestureMapper
-from src.gesture_recognition import GestureRecognizer
-from src.graphics.camera import apply_camera, setup_projection
-from src.graphics.picking import pick_at_preview_xy
-from src.graphics.renderer import apply_lighting, draw_pointer, initialize_graphics
-from src.graphics.tabletop import compile_scene, render_table
-from src.hand_gesture_adapter import HandGestureAdapter
+from src.camera_controller import CameraController, ACTIVE, STARTING, ERROR
+from src.gesture_recognition import GestureRecognizer, Gesture
 from src.hand_tracking import DEFAULT_MODEL, HandTrackingSession
-from src.hci_logic import SLIDER_KEYS, FeedbackLog, SensitivityPanel
-from src.hci_ui import Hud
-from src.history import History, restore
-from src.interaction import ANGLE_STEP, Interaction
-from src.layout import VIRTUAL_H, VIRTUAL_W, Letterbox
-from src.memory_game import MemoryGame
-from src.object_manipulation import ObjectManipulator
-from src.scene_io import DEFAULT_PATH as SCENE_PATH, SceneFileError, load_scene, save_scene
-from src.scene_object import SceneObject
-
-ROOT = Path(__file__).resolve().parent
-MAX_CAMERA_INDEX = 3          # K cycles 0..3
-STALE_RESULT_SECONDS = 0.5    # no tracking result for this long = tracking lost
-TILT_GAIN, RESIZE_GAIN = 110, 1.8
+from src.history import restore
+from pygame._sdl2 import Window
+from src.scene_io import DEFAULT_PATH, SceneFileError, load_scene, save_scene
+from src.studio_game import V_TURN, Game, START, NAMES
+from src.studio_ui import Interface
+from src.studio_view import View, VIEW, W, H
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="Lakeside Memory | Hand Tracking")
-    p.add_argument("--camera", type=int, default=0, metavar="N", help="webcam index (default 0)")
-    p.add_argument("--backend", choices=("auto", "dshow", "msmf", "any"), default="auto",
-                   help="OpenCV capture backend; auto tries DirectShow then Media Foundation")
-    p.add_argument("--no-camera", action="store_true", help="start with the camera off")
-    p.add_argument("--no-preview", action="store_true", help="hide the small webcam preview")
-    p.add_argument("--no-download", action="store_true",
-                   help="never download the hand model (show an error if it is missing)")
-    p.add_argument("--model", type=Path, default=DEFAULT_MODEL, help="hand_landmarker.task path")
-    p.add_argument("--quit-after", type=float, default=None, help=argparse.SUPPRESS)
+    p = argparse.ArgumentParser(description="Lakeside Studio")
+    p.add_argument("--camera", type=int, default=0)
+    p.add_argument("--backend", choices=("auto", "dshow", "msmf", "any"), default="auto")
+    for flag in ("no-camera", "no-preview", "no-download"):
+        p.add_argument("--" + flag, action="store_true")
+    p.add_argument("--model", type=Path, default=DEFAULT_MODEL)
+    p.add_argument("--quit-after", type=float)
     return p.parse_args(argv)
 
 
-def make_preview(frame, result):
-    """Small mirrored preview with the tracked skeleton. Memory only."""
-    import cv2
-    preview = cv2.resize(frame, (192, 144))
-    hand = result.hand
-    if hand:
-        pts = [(int(x * 192), int(y * 144)) for x, y, _ in hand.landmarks]
-        for start in (1, 5, 9, 13, 17):
-            for i in range(start, start + 4):
-                cv2.line(preview, pts[0 if i == start else i - 1], pts[i], (90, 255, 145), 1)
-        for tip in (4, 8):
-            cv2.circle(preview, pts[tip], 4, (0, 210, 255), -1)
-    return preview
+class Studio:
+    def __init__(self, args, game=None, size=None):
+        pg.init()
+        pg.display.gl_set_attribute(pg.GL_DEPTH_SIZE, 24)
+        dw, dh = pg.display.get_desktop_sizes()[0]
+        k = min(1, dw / W, (dh - 82) / H)
+        pg.display.set_mode(
+            size or (round(W * k), round(H * k)), pg.DOUBLEBUF | pg.OPENGL | pg.RESIZABLE
+        )
+        pg.display.set_caption("Lakeside Studio")
+        self.window = Window.from_display_module()
+        self.fullscreen = False
+        self.consent = False
+        self.pending_index = None
+        self.resume_after_dialog = False
+        self.focused = True
+        if size is None:
+            self.window.maximize()
+            pg.event.pump()
+        self.v = View()
+        self.ui = Interface(self.v)
+        self.g = game or Game()
+        self.popover = self.dialog = self.cursor = self.mouse = None
+        self.inspect = self.success = False
+        self.help_page = 0
+        self.saved_game = None
+        self.landmarks = None
+        self.diagram = not args.no_preview
+        self.last = self.frames = 0
+        self.running = True
+        self.shot = None
+        self.no_camera = args.no_camera
+
+        def session(index, backend, progress):
+            recognizer = GestureRecognizer(
+                stable_frames=3, pinch_enter=0.38, pinch_exit=0.66, screen_pinch=True
+            )
+            return HandTrackingSession(
+                index,
+                args.model,
+                recognizer,
+                backend=backend,
+                download=not args.no_download,
+                progress=progress,
+            )
+
+        self.cam = CameraController(session, index=args.camera, backend=args.backend)
+        self.cam.preview_enabled = False
+
+    def toggle_screen(self, now):
+        self.cancel(now)
+        if self.fullscreen:
+            self.window.set_windowed()
+            if self.window.size != self.previous_size:
+                self.window.size = self.previous_size
+        else:
+            self.previous_size = self.window.size
+            self.window.set_fullscreen(desktop=True)
+        self.fullscreen = not self.fullscreen
+        pg.event.pump()
+        self.v.resize()
+        self.ui.buttons.clear()
+        self.ui.press = None
+
+    def request_camera(self, now, index=None):
+        if self.dialog or self.cam.state == STARTING:
+            return
+        if not self.consent:
+            self.pending_index = index
+            self.resume_after_dialog = self.g.phase == "Playing"
+            if self.resume_after_dialog:
+                self.g.pause(now)
+            self.dialog = "Consent"
+            self.ui.focus = "deny"
+            self.ui.buttons.clear()
+            return
+        if self.cam.state == ACTIVE:
+            if index is not None:
+                self.cam.retry(index)
+        else:
+            self.cam.start(index)
+
+    def records(self, j):
+        parts = []
+        for code, title in [("A", "Assisted"), ("M", "Memory")]:
+            record = self.g.best.get(str(j) + code)
+            if record:
+                parts.append(f"{title}  {record[0]:.1f}%  /  {record[1]:.1f} s")
+        return "     ".join(parts) or "No passing score yet"
+
+    @property
+    def editable(self):
+        return not self.dialog and self.g.phase in ("Playing", "Free Play", "Tutorial")
+
+    def cancel(self, now):
+        self.g.i.cancel()
+        self.g.palm.lost(now)
+        self.mouse = None
+
+    def act(self, k, now):
+        g = self.g
+        if self.dialog == "Consent" and k not in ("allow", "deny", "close"):
+            return
+        if not k:
+            return
+        g.notice = ""
+        if g.i.active:
+            if k not in (
+                "pause",
+                "camera",
+                "help",
+                "levels",
+                "free",
+                "retry",
+                "next",
+                "skip",
+                "back",
+            ):
+                return
+            g.i.end(now)
+            self.mouse = None
+        g.palm.lost(now)
+        if k in ("levels", "learn", "free", "skip", "retry", "0", "1", "continue", "next", "back"):
+            self.success = self.inspect = False
+            self.frames = 0
+            self.dialog = None
+        if k in ("allow", "deny", "close") and self.dialog == "Consent":
+            self.dialog = None
+            if self.resume_after_dialog and self.focused:
+                g.pause(now)
+            self.resume_after_dialog = False
+            if k == "allow":
+                self.consent = True
+                self.request_camera(now, self.pending_index)
+            self.pending_index = None
+        elif k in ("levels", "skip"):
+            g.menu()
+        elif k == "free":
+            g.phase = "Free Play"
+            g.setup(START)
+        elif k == "learn":
+            if g.phase in ("Playing", "Paused", "Free Play", "Preview", "Results", "Completion"):
+                if g.phase == "Playing":
+                    g.pause(now)
+                self.saved_game = g
+                self.g = g = Game(g.path)
+            g.tutorial()
+            if not self.no_camera and self.cam.state == "off":
+                self.request_camera(now)
+        elif k == "next":
+            g.next_step()
+            if g.phase == "Level Select" and not self.saved_game:
+                g.preview(0)
+        elif k == "back":
+            g.step = max(0, g.step - 1)
+        elif k.startswith("page"):
+            self.help_page = int(k[-1])
+            self.ui.focus = k
+            return
+        elif k == "help":
+            self.help_page = 0
+            self.resume_after_dialog = g.phase == "Playing"
+            if self.resume_after_dialog:
+                g.pause(now)
+            self.dialog = "Help"
+        elif k in ("close", "retry_camera"):
+            camera_error = self.dialog in ("Camera error", "Help")
+            self.dialog = None
+            if camera_error:
+                if self.resume_after_dialog and self.focused:
+                    g.pause(now)
+                self.resume_after_dialog = False
+                if k == "retry_camera":
+                    self.request_camera(now)
+        elif k == "confirm":
+            self.dialog = "Reset"
+        elif k == "erase":
+            g.best.clear()
+            g.rounds.clear()
+            g.save()
+            self.dialog = None
+        elif k in ("0", "1"):
+            g.preview(int(k))
+        elif k == "start":
+            g.start(now)
+        elif k == "retry":
+            g.preview(g.index)
+        elif k == "submit":
+            g.submit(now)
+        elif k == "continue" and g.phase == "Results" and g.result.passed and g.index == 0:
+            g.preview(1)
+        elif k == "inspect":
+            self.inspect = not self.inspect
+        elif k == "pause":
+            g.pause(now)
+        elif k == "outline":
+            g.toggle()
+        elif k == "camera":
+            if self.cam.state in (ACTIVE, STARTING):
+                self.cam.stop()
+            else:
+                self.request_camera(now)
+            self.cursor = None
+        elif k == "zoom":
+            self.v.zoom = 1 if self.v.zoom != 1 else 0.9
+            self.v.prepare()
+        elif self.editable:
+            if k in NAMES:
+                g.c.select(k)
+            elif k == "undo":
+                if g.history.undo() and g.step == 6:
+                    self.success = True
+            elif k == "redo":
+                g.history.redo()
+            elif k == "reset":
+                g.history.record("Reset", g.c.reset_selected, now=now)
+            elif k in ("save", "load") and g.phase == "Free Play":
+                try:
+                    if k == "save":
+                        save_scene(g.c)
+                        g.notice = "Scene saved"
+                    else:
+                        data = load_scene(DEFAULT_PATH, g.c)
+                        g.history.record("Load", lambda: restore(g.c, data), now=now)
+                        g.notice = "Scene loaded"
+                except (OSError, SceneFileError) as exc:
+                    g.notice = str(exc)
+        if self.saved_game and g.phase == "Level Select":
+            self.g, self.saved_game = self.saved_game, None
+            if self.resume_after_dialog and self.g.phase == "Paused" and self.focused:
+                self.g.pause(now)
+            self.resume_after_dialog = False
+        self.ui.focus = "deny" if self.dialog == "Consent" else None
+        self.ui.buttons.clear()
+
+    def key(self, e, now):
+        k = pg.key.name(e.key)
+        g, u = self.g, self.ui
+        ctrl = e.mod & pg.KMOD_CTRL
+        if k == "f11":
+            self.toggle_screen(now)
+            return
+        if k == "escape":
+            if self.dialog:
+                self.act("close", now)
+            elif g.i.active:
+                self.cancel(now)
+            elif g.phase in ("Playing", "Paused"):
+                self.act("pause", now)
+            elif g.phase == "Tutorial":
+                self.act("skip", now)
+            return
+        if self.dialog == "Help" and k in ("left", "right"):
+            self.act("page" + str((self.help_page + (1 if k == "right" else -1)) % 3), now)
+            return
+        if k == "tab" and u.buttons:
+            keys = list(u.buttons)
+            step = -1 if e.mod & pg.KMOD_SHIFT else 1
+            u.focus = keys[(keys.index(u.focus) + step) % len(keys)] if u.focus in keys else keys[0]
+            return
+        if k in ("return", "space"):
+            if u.focus in u.buttons:
+                self.act(u.focus, now)
+            return
+        if k == "f12":
+            self.shot = Path("screenshots") / f"lakeside-{time.time_ns()}.png"
+        if self.dialog or (g.phase == "Paused" and k != "h"):
+            return
+        if k == "h":
+            self.act("help", now)
+        elif k == "c" and not ctrl:
+            self.act("camera", now)
+        elif k == "i":
+            self.diagram = not self.diagram
+        elif k == "k":
+            self.cancel(now)
+            self.request_camera(now, (self.cam.index + 1) % 4)
+        elif self.editable:
+            shortcuts = {
+                "r": "reset",
+                "f": "free",
+            }
+            if ctrl:
+                shortcuts = {
+                    "s": "save",
+                    "o": "load",
+                    "z": "redo" if e.mod & pg.KMOD_SHIFT else "undo",
+                    "y": "redo",
+                }
+            if k in shortcuts:
+                if shortcuts[k] in u.buttons:
+                    self.act(shortcuts[k], now)
+            elif not ctrl and not g.i.active:
+                if k == "t":
+                    g.history.record("Reset all", g.c.reset_all, now=now)
+                elif k in ("1", "2", "3") and int(k) <= len(g.c.objects):
+                    self.act(g.c.objects[int(k) - 1].object_id, now)
+                elif k in ("up", "down", "left", "right", "a", "d") or (
+                    g.phase == "Free Play" and k in ("w", "s", "q", "e", "+", "=", "-", "t")
+                ):
+                    g.i.key(k, now, challenge=g.phase != "Free Play")
+
+    def event(self, e, now):
+        g, u = self.g, self.ui
+        if e.type == pg.QUIT:
+            self.running = False
+        elif e.type == pg.WINDOWFOCUSGAINED:
+            self.focused = True
+        elif e.type == pg.WINDOWFOCUSLOST:
+            self.focused = False
+            self.cancel(now)
+            u.press = None
+            if g.phase == "Playing":
+                self.act("pause", now)
+        elif e.type in (pg.VIDEORESIZE, pg.WINDOWSIZECHANGED):
+            self.cancel(now)
+            self.v.resize()
+            u.press = None
+            u.buttons.clear()
+        elif e.type == pg.KEYDOWN:
+            self.key(e, now)
+        elif e.type == pg.MOUSEWHEEL and self.editable:
+            pt = self.v.logical(pg.mouse.get_pos())
+            if VIEW.collidepoint(pt) and not u.hit(pt) and g.phase != "Tutorial":
+                g.i.scroll_turn(e.y, now)
+        elif e.type in (pg.MOUSEBUTTONDOWN, pg.MOUSEBUTTONUP, pg.MOUSEMOTION):
+            pt = self.v.logical(e.pos)
+            if e.type == pg.MOUSEBUTTONDOWN:
+                u.press = u.hit(pt) if e.button == 1 else None
+                if (
+                    not self.editable
+                    or g.i.active
+                    or e.button not in (1, 3)
+                    or u.hit(pt)
+                    or not VIEW.collidepoint(pt)
+                    or self.popover
+                    and self.popover.collidepoint(pt)
+                ):
+                    return
+                key = self.v.pick(pt, g.c)
+                if key:
+                    g.palm.lost(now)
+                    g.c.select(key)
+                    if g.phase == "Tutorial" and g.step == 1:
+                        self.success = True
+                    self.mouse = e.button
+                    if e.button == 3:
+                        g.i.begin_turn("mouse", pt)
+                    else:
+                        g.i.begin_drag("mouse", pt)
+            elif e.type == pg.MOUSEMOTION and self.mouse:
+                if g.i.active.kind == "turn":
+                    g.i.mouse_turn_to(pt)
+                else:
+                    anchor = g.i.active.anchor
+                    gain = 700 / VIEW.height / self.v.scale
+                    g.i.drag_to(tuple(b + (n - b) * gain for n, b in zip(pt, anchor)))
+            elif e.type == pg.MOUSEBUTTONUP:
+                if self.mouse == e.button:
+                    changed = g.i.end(now)
+                    if changed and g.phase == "Tutorial":
+                        if (e.button == 1 and g.step in (2, 3)) or (
+                            e.button == 3 and g.step in (4, 5)
+                        ):
+                            g.step = 3 if e.button == 1 else 5
+                            self.success = True
+                    self.mouse = None
+                elif e.button == 1 and u.press and u.press == u.hit(pt):
+                    self.act(u.press, now)
+                u.press = None
+
+    def tracking(self, now):
+        g = self.g
+
+        def point(xy):
+            return (VIEW.x + int(VIEW.w * xy[0]), VIEW.y + int(VIEW.h * xy[1]))
+
+        if now - self.last > 0.42:
+            self.frames = 0
+            g.palm.lost(now)
+            self.cursor = None
+        previous = self.cam.state
+        frames = self.cam.poll()
+        if self.cam.state == ERROR and previous != ERROR:
+            self.cancel(now)
+            self.dialog = "Camera error"
+            self.resume_after_dialog = g.phase == "Playing"
+            if self.resume_after_dialog:
+                g.pause(now)
+            self.ui.buttons.clear()
+            self.ui.focus = None
+        for frame in frames:
+            r = frame.result
+            self.last = now
+            self.landmarks = r.hand.landmarks if r.hand else None
+            self.cursor = point(self.landmarks[8]) if self.landmarks else None
+            if (
+                not self.focused
+                or not self.editable
+                or self.mouse
+                or self.ui.press
+                or self.cam.state != ACTIVE
+            ):
+                self.frames = 0
+                g.palm.lost(now)
+                continue
+            if (
+                r.gesture == Gesture.POINT
+                and self.cursor
+                and (
+                    self.ui.hit(self.cursor)
+                    or self.popover
+                    and self.popover.collidepoint(self.cursor)
+                )
+                and not g.palm.held
+            ):
+                g.palm.lost(now)
+                continue
+            tutorial = g.phase == "Tutorial"
+            if tutorial and not g.palm.held:
+                if r.gesture == Gesture.PINCH and g.step not in (2, 3):
+                    continue
+                if r.gesture in (Gesture.FIST, V_TURN) and g.step not in (4, 5):
+                    continue
+            g.palm.feed(r, now, lambda xy: self.v.pick(point(xy), g.c))
+            if tutorial:
+                active = g.i.active
+                if (g.step, g.palm.event) in ((1, "selected"), (3, "dropped"), (5, "opened")):
+                    self.success = True
+                deliberate = (
+                    g.step == 0
+                    and r.gesture == Gesture.SPREAD
+                    or g.step == 2
+                    and active
+                    and active.kind == "drag"
+                    and hypot(*(g.c.selected_object.position - active.start_position)[:2]) > 0.18
+                    or g.step == 4
+                    and active
+                    and active.kind == "turn"
+                    and abs(g.palm.filtered) > 6
+                )
+                self.frames = self.frames + 1 if deliberate else 0
+                if self.frames >= 3:
+                    if g.step in (2, 4):
+                        # Continue the same transaction into the release lesson.
+                        g.step += 1
+                        self.frames = 0
+                        self.success = False
+                    else:
+                        self.success = True
+        if self.cam.state != ACTIVE:
+            self.cursor = None
+            g.palm.lost(now)
+
+    def draw(self, now):
+        g = self.g
+        self.errors = ()
+        targets = []
+        if g.phase == "Playing":
+            current = g.update(now)
+            if g.phase != "Playing":
+                self.mouse = self.ui.press = self.ui.focus = None
+        elif g.phase in ("Results", "Completion"):
+            current = g.result
+        else:
+            current = None
+        if current:
+            self.errors = current.errors
+            if g.outlines:
+                targets = [(NAMES[p.key].title(), p.model()) for p in g.level.poses]
+        self.v.scene(g.c, targets, {e.key for e in self.errors if e.aligned}, self.ui.tag)
+        self.ui.draw(self, now)
+        self.v.present()
+        if self.shot:
+            self.shot.parent.mkdir(exist_ok=True)
+            size = pg.display.get_window_size()
+            rgb = glReadPixels(0, 0, *size, GL_RGB, GL_UNSIGNED_BYTE)
+            pg.image.save(pg.image.fromstring(rgb, size, "RGB", True), self.shot)
+            self.shot = None
+        pg.display.flip()
+
+    def close(self):
+        self.cam.shutdown()
+        pg.quit()
 
 
 def main(argv=None):
     args = parse_args(argv)
-    pygame.init()
-    pygame.display.gl_set_attribute(pygame.GL_DEPTH_SIZE, 24)
-    pygame.display.set_mode((VIRTUAL_W, VIRTUAL_H), DOUBLEBUF | OPENGL | RESIZABLE)
-    pygame.display.set_caption("Lakeside Memory | Hand Tracking")
-    box = Letterbox(*pygame.display.get_window_size())
-
-    initialize_graphics()
-    setup_projection(VIRTUAL_W, VIRTUAL_H)   # fixed 10:7 aspect; the letterbox keeps it
-    lists = compile_scene()
-
-    controls = ObjectManipulator([
-        SceneObject("cube-1", "cube", position=(-2.65, 0, 0), scale=1.65),
-        SceneObject("sphere-1", "sphere", position=(0, 0, 0), scale=1.65, rotation=(0, -12, 0)),
-        SceneObject("pyramid-1", "pyramid", position=(2.65, 0, 0), scale=1.65),
-    ])
-    controls.tabletop = True
-    history = History(controls)
-    interaction = Interaction(controls, history)
-    mapper = GestureMapper(controls, smoothing=0.32, translation_gain=5.2, rotation_gain=TILT_GAIN,
-                           scale_gain=RESIZE_GAIN, confirmation_frames=1)
-    adapter = HandGestureAdapter(mapper)
-    hud = Hud()
-    game = MemoryGame(controls)
-    hud.game = game
-    feedback = FeedbackLog(duration=3.5)
-    panel = SensitivityPanel(controls, y=140)
-    gestures = GestureControl(controls, interaction, history, game, adapter,
-                              pick=lambda xy: pick_at_preview_xy(xy, controls),
-                              over_ui=hud.over_ui)
-
-    def session_factory(index, backend, progress):
-        recognizer = GestureRecognizer(stable_frames=2, pinch_enter=0.38, pinch_exit=0.56,
-                                       screen_pinch=True)
-        return HandTrackingSession(index, args.model, recognizer, backend=backend,
-                                   download=not args.no_download, progress=progress)
-
-    camera = CameraController(session_factory, index=args.camera, backend=args.backend,
-                              make_preview=make_preview)
-    camera.preview_enabled = not args.no_preview
-    if not args.no_camera:
-        camera.start()
-
-    state = {"running": True, "help": False, "mouse": None, "hand": False,
-             "last_result": time.monotonic(), "camera_state": camera.state, "lists": lists}
-    started = time.monotonic()
-    clock = pygame.time.Clock()
-
-    # ---- helpers ---------------------------------------------------------------
-    def say(text, status="applied"):
-        feedback.say(text, status, time.monotonic())
-
-    def drop_all_input():
-        """Mode/round change: no half-finished manipulation may leak across."""
-        gestures.mode = None
-        gestures.armed = False
-        interaction.active = None
-        state["mouse"] = None
-        adapter.clear()
-        panel.mouse_up()
-        game.fist = game.turn_mode = None
-        history.clear()
-
-    def new_round(now):
-        drop_all_input()
-        game.start(now)
-        state["lists"] = compile_scene(game.colors, state["lists"])
-        state["help"] = False
-
-    def camera_toggle():
-        action = camera.toggle()
-        if action == "stopped":
-            gestures.lost(time.monotonic(), "Camera stopped: manipulation stopped")
-            hud.preview = None
-            say("Camera off. Mouse and keyboard still work.")
-
-    def next_camera():
-        index = (camera.index + 1) % (MAX_CAMERA_INDEX + 1)
-        if camera.state in (OFF,):
-            camera.index = index
-            say(f"Camera index {index} selected. Press C to start it.")
-        else:
-            gestures.lost(time.monotonic())
-            hud.preview = None
-            camera.retry(index)
-            say(f"Switching to camera {index}...")
-
-    def busy() -> bool:
-        return gestures.mode is not None or interaction.active is not None
-
-    def cancel_manipulation() -> bool:
-        if gestures.cancel() or interaction.cancel():
-            state["mouse"] = None
-            say("Cancelled: object returned to where it started.", "limited")
-            return True
-        return False
-
-    def capture_screenshot():
-        out = ROOT / "screenshots"
-        out.mkdir(exist_ok=True)
-        path = out / f"lakeside-{datetime.now():%Y%m%d-%H%M%S}.png"
-        w, h = pygame.display.get_window_size()
-        data = glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE)
-        pygame.image.save(pygame.transform.flip(pygame.image.fromstring(data, (w, h), "RGB"), False, True), path)
-        say(f"Screenshot saved: screenshots/{path.name}")
-
-    # ---- keyboard --------------------------------------------------------------
-    def on_key(event, now):
-        key = pygame.key.name(event.key)
-        ctrl = bool(event.mod & pygame.KMOD_CTRL)
-        shift = bool(event.mod & pygame.KMOD_SHIFT)
-        phase = game.phase
-
-        if key == "escape":
-            if not cancel_manipulation():
-                state["running"] = False
-            return
-        if key == "f12":
-            capture_screenshot()
-            return
-        if key == "c" and not ctrl:
-            camera_toggle()
-            return
-        if key == "k":
-            next_camera()
-            return
-        if key == "i":
-            camera.preview_enabled = not camera.preview_enabled
-            hud.preview = None
-            say("Webcam preview " + ("shown" if camera.preview_enabled else "hidden"))
-            return
-        if key == "h" and phase not in ("ready",):
-            state["help"] = not state["help"]
-            return
-
-        if phase == "ready":
-            if key in ("space", "return", "enter"):
-                new_round(now)
-            elif key == "f":
-                drop_all_input()
-                game.enter_free_play()
-            return
-        if phase == "study":
-            if key in ("return", "enter"):
-                game.begin_reconstruction(now)
-            return
-        if phase == "shuffle":
-            return
-        if phase == "result":
-            if key == "space":
-                new_round(now)
-            elif key == "r":
-                drop_all_input()
-                game.retry(now)
-            elif key == "tab":
-                game.compare = not game.compare
-            elif key == "f":
-                drop_all_input()
-                game.enter_free_play()
-            return
-
-        # ---- play / free ----
-        if ctrl and key == "z" and not shift:
-            if busy():
-                cancel_manipulation()
-            else:
-                label = history.undo()
-                say(f"Undid: {label}" if label else "Nothing to undo.", "applied" if label else "limited")
-            return
-        if ctrl and (key == "y" or (key == "z" and shift)):
-            label = None if busy() else history.redo()
-            say(f"Redid: {label}" if label else "Nothing to redo.", "applied" if label else "limited")
-            return
-        if ctrl and key in ("s", "o"):
-            if phase != "free":
-                say("Save and load are available in free play (F).", "limited")
-            elif busy():
-                say("Finish the current move first.", "limited")
-            elif key == "s":
-                try:
-                    path = save_scene(controls, SCENE_PATH)
-                    say(f"Scene saved to {path.relative_to(ROOT)}")
-                except OSError as exc:
-                    say(f"Save failed: {exc}", "ignored")
-            else:
-                try:
-                    data = load_scene(SCENE_PATH, controls)
-                except SceneFileError as exc:
-                    say(f"Load failed, scene unchanged: {exc}", "ignored")
-                else:
-                    history.record("Load scene", lambda: restore(controls, data), now=now)
-                    say("Scene loaded (Ctrl+Z to undo).")
-            return
-        if ctrl:
-            return
-        if key in ("p", "g", "l"):
-            name = {"p": "precision", "g": "snap_position", "l": "snap_rotation"}[key]
-            interaction.toggle(name)
-            label = {"p": "Precision mode", "g": "Grid snap", "l": "Angle snap"}[key]
-            say(f"{label} {'on' if getattr(interaction, name) else 'off'}")
-            return
-        if key == "f" and phase == "play":
-            drop_all_input()
-            game.enter_free_play()
-            return
-        if key == "space" and phase == "free":
-            new_round(now)
-            return
-        if phase == "play" and key in ("return", "enter"):
-            if busy():
-                say("Finish the current move first (or Esc to cancel).", "limited")
-                return
-            game.submit(now)
-            drop_all_input()
-            state["help"] = False
-            return
-        if busy():
-            return  # keys never interrupt a drag/turn in progress
-        if phase == "play":
-            if key in ("r", "t"):
-                selected_only = key == "r"
-                if selected_only and controls.selected_id is None:
-                    say("Select an object to reset it.", "ignored")
-                    return
-                history.record("Reset", lambda: game.reset_layout(selected_only=selected_only), now=now)
-                say("Reset to the start layout (Ctrl+Z to undo).")
-            elif key in ("1", "2", "3", "left", "right", "up", "down", "a", "d"):
-                feedback.record(interaction.key(key, now, challenge=True), now)
-            return
-        if key in SLIDER_KEYS:
-            index, step = SLIDER_KEYS[key]
-            panel.nudge(index, step)
-            slider = panel.sliders[index]
-            say(f"{slider.name.capitalize()} sensitivity x{slider.value:.2f}")
-            return
-        feedback.record(interaction.key(key, now), now)
-
-    # ---- mouse -----------------------------------------------------------------
-    def canvas_pos(pos, clamp=False):
-        if clamp:
-            return ((pos[0] - box.left) / box.scale, (pos[1] - box.top) / box.scale)
-        return box.to_canvas(*pos)
-
-    def on_mouse_down(event, now):
-        xy = canvas_pos(event.pos)
-        if xy is None or event.button not in (1, 3):
-            return
-        button = hud.button_at(xy) if event.button == 1 else None
-        if button == "camera":
-            camera_toggle()
-            return
-        if button == "next_camera":
-            next_camera()
-            return
-        if button == "start" and game.phase == "ready":
-            new_round(now)
-            return
-        if game.phase not in ("play", "free"):
-            return
-        if game.phase == "free" and event.button == 1 and panel.mouse_down(*xy):
-            return
-        if hud.over_ui(xy) or gestures.mode is not None or interaction.active is not None:
-            return
-        apply_camera()
-        picked = pick_at_preview_xy((xy[0] / VIRTUAL_W, xy[1] / VIRTUAL_H), controls)
-        feedback.record(controls.select(picked), now)
-        if picked is None:
-            return
-        if event.button == 1 and interaction.begin_drag("mouse", xy):
-            state["mouse"] = "drag"
-        elif event.button == 3 and interaction.begin_turn("mouse", xy):
-            state["mouse"] = "turn"
-
-    # ---- main loop -------------------------------------------------------------
+    app = Studio(args)
+    clock = pg.time.Clock()
+    start = time.monotonic()
     try:
-        while state["running"]:
+        while app.running:
             now = time.monotonic()
-            if args.quit_after is not None and now - started > args.quit_after:
+            for e in pg.event.get():
+                app.event(e, now)
+            app.tracking(now)
+            app.draw(now)
+            if args.quit_after and now - start >= args.quit_after:
                 break
-            # Picking needs the scene's viewport and camera matrices.
-            glViewport(*box.gl_viewport())
-            apply_camera()
-            game.tick(now)
-
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    state["running"] = False
-                elif event.type in (pygame.VIDEORESIZE, pygame.WINDOWSIZECHANGED):
-                    box.resize(*pygame.display.get_window_size())
-                    glViewport(*box.gl_viewport())
-                elif event.type == pygame.WINDOWFOCUSLOST and state["mouse"]:
-                    interaction.end(now)          # the button-up may never arrive
-                    state["mouse"] = None
-                elif event.type == pygame.KEYDOWN:
-                    on_key(event, now)
-                elif event.type == pygame.MOUSEBUTTONDOWN:
-                    on_mouse_down(event, now)
-                elif event.type == pygame.MOUSEMOTION:
-                    xy = canvas_pos(event.pos, clamp=True)
-                    if state["mouse"] == "drag":
-                        interaction.drag_to(xy)
-                    elif state["mouse"] == "turn":
-                        interaction.mouse_turn_to(xy)
-                    else:
-                        panel.mouse_move(xy[0])
-                elif event.type == pygame.MOUSEBUTTONUP and event.button in (1, 3):
-                    if state["mouse"]:
-                        interaction.end(now)
-                        state["mouse"] = None
-                    panel.mouse_up()
-                elif event.type == pygame.MOUSEWHEEL and game.phase in ("play", "free"):
-                    feedback.record(interaction.scroll_turn(event.y, now), now)
-            if not state["running"]:
-                break
-
-            # Modes feed the challenge's fist turn as well.
-            game.turn_scale = interaction.factor * controls.sensitivity.rotation
-            game.angle_snap = ANGLE_STEP if interaction.snap_rotation else None
-            mapper._rotation_gain = TILT_GAIN * interaction.factor
-            mapper._scale_gain = RESIZE_GAIN * interaction.factor
-
-            # ---- camera ----
-            frames = camera.poll()
-            if camera.state != state["camera_state"]:
-                previous, state["camera_state"] = state["camera_state"], camera.state
-                if camera.state != ERROR:
-                    print(f"Camera: {previous} -> {camera.state}  {camera.detail}", flush=True)
-                if camera.state == ACTIVE:
-                    state["last_result"] = now
-                    say(f"{camera.detail}: show one hand to the camera.")
-                elif camera.state == ERROR:
-                    print(f"Camera error [{camera.error_kind}]: {camera.detail}", flush=True)
-                    say(f"{camera.title}. Mouse and keyboard still work.", "limited")
-                if camera.state != ACTIVE:
-                    gestures.lost(now, "Camera stopped: manipulation stopped")
-                    state["hand"] = False
-                    hud.preview = None
-            for frame in frames:
-                state["last_result"] = now
-                if frame.preview is not None:
-                    hud.preview = frame.preview
-                result = frame.result
-                state["hand"] = result.hand is not None
-                hud.gesture = {"none": "show hand", "unknown": "tracking"}.get(
-                    result.gesture.value, result.gesture.value)
-                if game.phase in ("play", "free"):
-                    gestures.update(result, now)
-                else:
-                    gestures.lost(now)
-            if camera.state == ACTIVE and now - state["last_result"] > STALE_RESULT_SECONDS:
-                gestures.lost(now, "Tracking paused: manipulation stopped")
-                state["hand"] = False
-            if gestures.message:
-                say(gestures.message)
-                gestures.message = None
-
-            # ---- render ----
-            w, h = box.window
-            glViewport(0, 0, w, h)
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
-            glViewport(*box.gl_viewport())
-            apply_camera()
-            apply_lighting()
-            game.tick(time.monotonic())
-            if game.phase == "result" and not game.compare:
-                for x, scene in ((15, game.target), (505, controls)):
-                    glViewport(*box.gl_viewport(x, 96, 480, 336))
-                    render_table(scene, state["lists"])
-                glViewport(*box.gl_viewport())
-            else:
-                render_table(game.scene, state["lists"])
-            if game.phase in ("play", "free"):
-                draw_pointer(gestures.cursor, VIRTUAL_W, VIRTUAL_H, active=gestures.mode is not None)
-            hud.draw(camera=camera, hand_visible=state["hand"], selected_id=controls.selected_id,
-                     panel=panel, message=feedback.current(now), show_help=state["help"],
-                     interaction=interaction, history=history,
-                     action_label=gestures.action_label or (
-                         {"drag": "Dragging (mouse)", "turn": "Turning (mouse)"}.get(state["mouse"])),
-                     preview_on=camera.preview_enabled, now=now)
-            pygame.display.flip()
-            if not getattr(hud, "ready", False):
-                print("Scene rendered", flush=True)
-                hud.ready = True
             clock.tick(60)
-    except Exception:
-        traceback.print_exc()
-        raise
     finally:
-        camera.shutdown()
-        print(f"Camera released (worker alive: {camera.worker_alive}).", flush=True)
-        pygame.quit()
+        app.close()
 
 
 if __name__ == "__main__":

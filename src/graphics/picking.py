@@ -1,4 +1,5 @@
 import numpy as np
+from . import miniatures
 
 from OpenGL.GL import *
 from OpenGL.GLU import gluUnProject
@@ -125,7 +126,7 @@ def pick_ray(near, far, controls):
             obj.object_id
         )
 
-        if intersection is None:
+        if intersection is None and obj.object_id not in miniatures.PARTS:
             continue
 
         # Convert the ray into local coordinates
@@ -146,6 +147,12 @@ def pick_ray(near, far, controls):
         direction = (
             local_far[:3] - local_near[:3]
         )
+
+        if obj.object_id in miniatures.PARTS:
+            distance = miniatures.hit(obj.object_id,origin,direction,intersect_cube)
+            if distance is not None and distance < nearest_t:
+                nearest_t,picked_id = distance,obj.object_id
+            continue
 
         # Broad bounds for the tabletop props, including handles and leaves.
         if getattr(controls, "tabletop", False):

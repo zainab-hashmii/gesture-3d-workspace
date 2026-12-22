@@ -29,7 +29,7 @@ PRECISION_ROTATE_STEP = 2.0
 # mouse mapping (dx * 8 / 700, dy * 8.4 / 700), so a 1:1 drag follows the cursor.
 WORLD_PER_PX = (8.0 / 700, 8.4 / 700)
 MOUSE_TURN_DEG_PER_PX = 0.5
-NAMES = {"cube-1": "mug", "sphere-1": "camera", "pyramid-1": "cactus"}
+NAMES = {"cube-1": "mug", "sphere-1": "camera", "pyramid-1": "cactus", "airplane-2":"toy airplane", "house-2":"small house","lamp-2":"desk lamp"}
 
 
 def snap(value: float, step: float) -> float:
