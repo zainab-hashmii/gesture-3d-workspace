@@ -1,4 +1,4 @@
-# Lakeside Studio interaction design
+# GestureQuest 3D interaction design
 
 ## Flow
 

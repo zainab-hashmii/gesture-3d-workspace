@@ -103,7 +103,10 @@ class Interface:
         self.box((0, H - 40, W, 40), INK)
         pg.draw.polygon(self.s, LILAC, [(15, 40), (35, 12), (55, 40)])
         pg.draw.line(self.s, LILAC, (22, 46), (49, 46), 3)
-        t("Lakeside Studio", 68, 10, 26)
+        t("GestureQuest 3D", 68, 1, 23)
+        t("Move. Rotate. Match.", 69, 31, 15, LILAC)
+        if p == "Playing":
+            b("quit", "Quit game", W - 329, 9, 132)
         b("levels", "Level Select", 295, 9, 145, p == "Level Select")
         b("free", "Free Play", 450, 9, 130, p == "Free Play")
         b("undo", "Undo", 735, 9, 92, False, edit and g.history.can_undo)
@@ -341,13 +344,34 @@ class Interface:
         if p == "Help":
             self.help_book(a, cx, cy)
             return
+        if p == "Quit":
+            self.box((cx - 355, cy - 132, 710, 264), INK, LINE)
+            self.text("Quit GestureQuest 3D?", cx, cy - 104, 29, WHITE, True)
+            message = (
+                "Your current attempt will end. Completed level progress will be kept."
+                if a.quit_saved
+                else "Progress could not be saved. Check folder access and retry."
+            )
+            self.text(message, cx, cy - 37, 18, WHITE, True, 662)
+            self.button("keep", "Keep playing", cx - 276, cy + 43, 264, True, h=49)
+            self.button(
+                "exit",
+                "Quit game" if a.quit_saved else "Retry save and quit",
+                cx + 12,
+                cy + 43,
+                264,
+                h=49,
+            )
+            return
         if p == "Paused":
-            self.box((cx - 208, cy - 163, 416, 326), INK, LINE)
+            self.box((cx - 208, cy - 194, 416, 388), INK, LINE)
+            self.text("GestureQuest 3D", cx, cy - 175, 16, LILAC, True)
             self.text("Round paused", cx, cy - 145, 28, WHITE, True)
             self.button("pause", "Resume", cx - 176, cy - 85, 352, True, h=51)
             self.button("retry", "Restart round", cx - 176, cy - 20, 352)
             self.button("levels", "Level Select", cx - 176, cy + 32, 352)
-            self.button("help", "Help", cx - 61, cy + 94, 122, h=36)
+            self.button("help", "Help", cx - 176, cy + 94, 352, h=36)
+            self.button("quit", "Quit game", cx - 176, cy + 142, 352, h=36)
             return
         if p in ("Consent", "Camera error"):
             ask = p == "Consent"
@@ -356,7 +380,7 @@ class Interface:
             self.text(title, cx, cy - 132, 28, WHITE, True, 600)
             if ask:
                 lines = (
-                    "Lakeside Studio uses your camera to detect hand gestures.",
+                    "GestureQuest 3D uses your camera to detect hand gestures.",
                     "Video is processed locally and is not recorded or uploaded.",
                 )
             elif a.cam.error_kind in ("open", "no_frames", "lost"):
@@ -393,7 +417,8 @@ class Interface:
         def action(k, t, y, primary=False, enabled=True):
             self.button(k, t, cx - 230, cy - 384 + y, 460, primary, enabled, 45)
 
-        line("L A K E S I D E    /    S T U D I O", 144, 16, LILAC)
+        if p != "Welcome":
+            line("GestureQuest 3D", 144, 16, LILAC)
         if p in ("Results", "Completion") and g.result.passed:
             r = g.result
             pg.draw.circle(self.s, LILAC, (cx, cy - 172), 29)
@@ -407,7 +432,7 @@ class Interface:
             line("Level complete!", 257, 35)
             line(
                 (
-                    "You completed Lakeside Studio!"
+                    "You completed GestureQuest 3D!"
                     if g.index
                     else "Foundations   /   Level 2 unlocked"
                 ),
@@ -440,7 +465,8 @@ class Interface:
             self.button("inspect", "Inspect scene", cx - 230, cy + 193, 220)
             self.button("free", "Free Play", cx + 10, cy + 193, 220)
         elif p == "Welcome":
-            line("Welcome to Lakeside", 208, 36)
+            line("Welcome to GestureQuest 3D", 195, 36)
+            line("Move. Rotate. Match.", 248, 21, LILAC)
             line("Rebuild a still life with your hands or mouse.", 280)
             line("Two levels   ·   Assisted reconstruction", 320, 18, CYAN)
             action("learn", "Learn gestures", 405, True)
@@ -558,7 +584,7 @@ class Interface:
             tip = hole.midtop
             edge = (tip[0], y + 201)
         pg.draw.line(self.s, CYAN, edge, tip, 3)
-        self.text(f"Step {j+1} of 7    /    Practice", x + 22, y + 15, 21, LILAC)
+        self.text(f"GestureQuest 3D    /    Step {j+1} of 7", x + 22, y + 15, 21, LILAC)
         self.text(STEPS[j], x + 22, y + 58, 18, width=510)
         self.text(
             (
@@ -622,7 +648,7 @@ class Interface:
     def help_book(self, a, cx, cy):
         now = pg.time.get_ticks() / 1000
         self.box((cx - 461, cy - 324, 922, 648), INK, LINE)
-        self.text("Studio guide", cx - 427, cy - 302, 28)
+        self.text("GestureQuest 3D guide", cx - 427, cy - 302, 28)
         self.text("←  →   Switch page", cx + 227, cy - 291, 16, LINE)
         for j, label in enumerate(("Hand gestures", "Mouse & keyboard", "How to play")):
             self.button("page" + str(j), label, cx - 428 + 290 * j, cy - 243, 274, j == a.help_page)

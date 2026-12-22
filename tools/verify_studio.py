@@ -103,7 +103,8 @@ def verify():
                 a.cancel(now)
 
         try:
-            draw()
+            assert pg.display.get_caption()[0] == "GestureQuest 3D"
+            draw("welcome")
             click("learn")
             click("camera")
             assert a.dialog == "Consent" and not a.cam.worker_alive
@@ -132,6 +133,25 @@ def verify():
                 assert g.phase == "Playing"
                 assert "Move" not in a.ui.buttons and "Rotate" not in a.ui.buttons
                 draw("level" + str(j + 1))
+                click("quit")
+                assert a.dialog == "Quit" and a.ui.focus == "keep"
+                assert set(a.ui.buttons) == {"keep", "exit"}
+                draw("quit" + str(j + 1))
+                frozen = g.elapsed(time.monotonic())
+                original = g.c.selected_id
+                pt = center(g.c.objects[1])
+                mouse(pg.MOUSEBUTTONDOWN, pt)
+                mouse(pg.MOUSEBUTTONUP, pt)
+                assert g.c.selected_id == original and g.i.active is None
+                assert g.elapsed(time.monotonic()) == frozen
+                click("keep")
+                assert g.phase == "Playing" and a.running
+                a.event(pg.event.Event(pg.QUIT), time.monotonic())
+                draw()
+                assert a.dialog == "Quit"
+                a.key(pg.event.Event(pg.KEYDOWN, key=pg.K_ESCAPE, mod=0), time.monotonic())
+                draw()
+                assert g.phase == "Playing" and a.running
                 click("help")
                 frozen = g.elapsed(time.monotonic())
                 assert g.phase == "Paused"
@@ -166,6 +186,9 @@ def verify():
                 assert g.phase == "Paused"
                 if j == 0:
                     draw("paused")
+                click("quit")
+                click("keep")
+                assert g.phase == "Paused" and a.dialog is None
                 click("help")
                 click("learn")
                 assert a.g is not g
@@ -252,6 +275,13 @@ def verify():
             click("learn")
             click("skip")
             assert a.g.phase == "Free Play"
+            click("levels")
+            click("0")
+            click("start")
+            click("pause")
+            click("quit")
+            click("exit")
+            assert not a.running and g.result is None
         finally:
             a.close()
 
