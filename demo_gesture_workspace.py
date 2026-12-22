@@ -1,4 +1,4 @@
-"""Launch Lakeside Studio."""
+"""Launch GestureQuest 3D."""
 
 import argparse
 from math import hypot
@@ -20,7 +20,7 @@ from src.studio_view import View, VIEW, W, H
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="Lakeside Studio")
+    p = argparse.ArgumentParser(description="GestureQuest 3D")
     p.add_argument("--camera", type=int, default=0)
     p.add_argument("--backend", choices=("auto", "dshow", "msmf", "any"), default="auto")
     for flag in ("no-camera", "no-preview", "no-download"):
@@ -39,7 +39,7 @@ class Studio:
         pg.display.set_mode(
             size or (round(W * k), round(H * k)), pg.DOUBLEBUF | pg.OPENGL | pg.RESIZABLE
         )
-        pg.display.set_caption("Lakeside Studio")
+        pg.display.set_caption("GestureQuest 3D")
         self.window = Window.from_display_module()
         self.fullscreen = False
         self.consent = False
@@ -129,7 +129,51 @@ class Studio:
         self.g.palm.lost(now)
         self.mouse = None
 
+    def request_quit(self, now):
+        if self.dialog == "Quit":
+            return
+        attempt = self.saved_game or self.g
+        if attempt.phase not in ("Playing", "Paused"):
+            self.running = False
+            return
+        self.before_quit = self.dialog
+        self.quit_resume = self.g.phase == "Playing"
+        self.mouse = self.ui.press = None
+        self.g.i.end(now)
+        self.g.palm.lost(now)
+        if self.quit_resume:
+            self.g.pause(now)
+        self.quit_saved = attempt.ensure_progress_saved()
+        self.dialog = "Quit"
+        self.ui.buttons.clear()
+        self.ui.focus = "keep"
+
+    def quit_action(self, key, now):
+        if key == "exit":
+            self.quit_saved = (self.saved_game or self.g).ensure_progress_saved()
+            if self.quit_saved:
+                self.running = False
+            else:
+                self.ui.focus = "keep"
+            return
+        if key not in ("close", "keep"):
+            return
+        self.dialog = self.before_quit
+        self.ui.focus = "deny" if self.dialog == "Consent" else None
+        self.ui.buttons.clear()
+        self.mouse = self.ui.press = None
+        self.g.palm.lost(now)
+        self.ignore_frames_before = time.monotonic_ns() // 1_000_000
+        if self.quit_resume:
+            self.g.pause(now)
+
     def act(self, k, now):
+        if self.dialog == "Quit":
+            self.quit_action(k, now)
+            return
+        if k == "quit":
+            self.request_quit(now)
+            return
         g = self.g
         if self.dialog == "Consent" and k not in ("allow", "deny", "close"):
             return
@@ -295,7 +339,7 @@ class Studio:
                 self.act(u.focus, now)
             return
         if k == "f12":
-            self.shot = Path("screenshots") / f"lakeside-{time.time_ns()}.png"
+            self.shot = Path("screenshots") / f"gesturequest-{time.time_ns()}.png"
         if self.dialog or (g.phase == "Paused" and k != "h"):
             return
         if k == "h":
@@ -334,8 +378,8 @@ class Studio:
 
     def event(self, e, now):
         g, u = self.g, self.ui
-        if e.type == pg.QUIT:
-            self.running = False
+        if e.type in (pg.QUIT, pg.WINDOWCLOSE):
+            self.request_quit(now)
         elif e.type == pg.WINDOWFOCUSGAINED:
             self.focused = True
         elif e.type == pg.WINDOWFOCUSLOST:
@@ -413,7 +457,7 @@ class Studio:
             self.cursor = None
         previous = self.cam.state
         frames = self.cam.poll()
-        if self.cam.state == ERROR and previous != ERROR:
+        if self.cam.state == ERROR and previous != ERROR and self.dialog != "Quit":
             self.cancel(now)
             self.dialog = "Camera error"
             self.resume_after_dialog = g.phase == "Playing"
@@ -423,6 +467,8 @@ class Studio:
             self.ui.focus = None
         for frame in frames:
             r = frame.result
+            if r.timestamp_ms <= getattr(self, "ignore_frames_before", -1):
+                continue
             self.last = now
             self.landmarks = r.hand.landmarks if r.hand else None
             self.cursor = point(self.landmarks[8]) if self.landmarks else None
@@ -512,8 +558,11 @@ class Studio:
         pg.display.flip()
 
     def close(self):
-        self.cam.shutdown()
-        pg.quit()
+        try:
+            self.cam.shutdown()
+        finally:
+            # Destroying the display releases its OpenGL context and display lists.
+            pg.quit()
 
 
 def main(argv=None):
@@ -526,6 +575,10 @@ def main(argv=None):
             now = time.monotonic()
             for e in pg.event.get():
                 app.event(e, now)
+                if not app.running:
+                    break
+            if not app.running:
+                break
             app.tracking(now)
             app.draw(now)
             if args.quit_after and now - start >= args.quit_after:

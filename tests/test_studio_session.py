@@ -21,6 +21,7 @@ class SessionTests(unittest.TestCase):
         a.no_camera = a.consent = a.resume_after_dialog = False
         a.saved_game = a.mouse = a.dialog = a.pending_index = None
         a.focused = True
+        a.running = True
         a.g.preview(0)
         a.g.start(5)
 
@@ -286,3 +287,77 @@ class SessionTests(unittest.TestCase):
                 self.assertLess(g.palm.filtered, -10)
         self.assertTrue((start == g.c.selected_object.position).all())
         self.assertEqual(g.history.counts(), (1, 0))
+
+    def test_quit_while_playing_cancel_and_rearm(self):
+        a = self.a
+        g = a.g
+        g.palm.armed = True
+        pinch = GestureResult(100, Hand(((0.5, 0.5, 0),) * 21), Gesture.PINCH)
+        g.palm.feed(pinch, 7, lambda xy: None)
+        self.assertTrue(g.palm.held)
+        a.act("quit", 10)
+        self.assertFalse(a.editable)
+        self.assertEqual(a.ui.focus, "keep")
+        self.assertIsNone(g.i.active)
+        self.assertFalse(g.palm.held)
+        frozen = g.c.selected_object.position.copy()
+        self.key(pg.K_RIGHT)
+        a.act("submit", 17)
+        self.assertTrue((frozen == g.c.selected_object.position).all())
+        self.assertIsNone(g.result)
+        self.assertEqual(g.elapsed(25), 5)
+        a.act("keep", 30)
+        self.assertTrue(a.running)
+        self.assertEqual(g.phase, "Playing")
+        self.assertEqual(g.elapsed(31), 6)
+        g.palm.feed(pinch, 31, lambda xy: None)
+        self.assertFalse(g.palm.held)
+
+    def test_quit_while_paused_escape_is_safe_even_with_exit_focused(self):
+        a = self.a
+        a.act("pause", 8)
+        a.act("quit", 9)
+        a.ui.focus = "exit"
+        self.key(pg.K_ESCAPE)
+        self.assertTrue(a.running)
+        self.assertIsNone(a.dialog)
+        self.assertEqual(a.g.phase, "Paused")
+        self.assertEqual(a.g.elapsed(42), 3)
+
+    def test_window_close_is_idempotent_and_preserves_saved_results(self):
+        a = self.a
+        g = a.g
+        for obj, target in zip(g.c.objects, g.level.poses):
+            obj.position[:] = target.x, target.y, 0
+            obj.rotation[2] = target.z_angle
+        g.update(6)
+        g.update(7)
+        g.preview(1)
+        g.start(8)
+        for event in (pg.WINDOWCLOSE, pg.QUIT):
+            a.event(pg.event.Event(event), 9)
+            self.assertTrue(a.running)
+            self.assertEqual(a.dialog, "Quit")
+        a.act("close", 16)
+        self.assertEqual(g.phase, "Playing")
+        self.assertEqual(g.elapsed(17), 2)
+        a.event(pg.event.Event(pg.QUIT), 18)
+        a.act("exit", 19)
+        self.assertFalse(a.running)
+        self.assertIsNone(g.result)
+        self.assertEqual(Game(g.path).best, {"0A": [100, 2]})
+
+    def test_quit_retries_failed_progress_save(self):
+        a = self.a
+        g = a.g
+        g.best = {"0A": [96, 12]}
+        path = g.path
+        g.path = path.parent / "missing" / "file.json"
+        a.act("quit", 10)
+        self.assertFalse(a.quit_saved)
+        a.act("exit", 11)
+        self.assertTrue(a.running)
+        g.path = path
+        a.act("exit", 12)
+        self.assertFalse(a.running)
+        self.assertEqual(Game(path).best, g.best)

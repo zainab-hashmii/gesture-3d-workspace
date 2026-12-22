@@ -1,4 +1,4 @@
-# Lakeside Studio demo
+# GestureQuest 3D demo
 
 1. Choose Learn gestures. Allow camera access or choose Not now for mouse practice. Show an open hand.
 2. Point at the mug until the selection ring fills. Pinch and move your wrist, then spread your fingers. For the mouse, click and left-drag.

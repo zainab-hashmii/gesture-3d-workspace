@@ -179,7 +179,7 @@ class Hud:
         self._rect(0, 432, W, 268, NAVY)
         self._rect(495, 96, 10, 336, NAVY)
         self.panels.extend([pygame.Rect(0, 0, W, 96), pygame.Rect(0, 432, W, 268)])
-        self._center(f"LAKESIDE MEMORY   /   ROUND {game.round:02d}   /   ATTEMPT {game.attempt}",
+        self._center(f"GestureQuest 3D   /   ROUND {game.round:02d}   /   ATTEMPT {game.attempt}",
                      500, 20, GOLD)
         badge = CAMERA_BADGE[camera.state if camera.state != ACTIVE else "active"][0]
         self._text(badge, 20, 22, MUTED, small=True)
@@ -275,9 +275,9 @@ class Hud:
 
         # ---- title panel (top centre) ----
         self._panel(235, 8, 530, 96, 0.94)
-        self._center(f"LAKESIDE MEMORY   /   ROUND {game.round:02d}   /   BEST {game.best}", 500, 16, GOLD, True)
+        self._center(f"GestureQuest 3D   /   ROUND {game.round:02d}   /   BEST {game.best}", 500, 16, GOLD, True)
         if game.phase == "ready":
-            title, subtitle, action = ("Lakeside Memory", "Match the scene from memory",
+            title, subtitle, action = ("GestureQuest 3D", "Move. Rotate. Match.",
                                        "Click Start Game or press Space")
         elif game.phase == "shuffle":
             title, subtitle, action = ("Shuffling...", "Get ready to put the objects back.",
@@ -343,7 +343,7 @@ class Hud:
         self._rect(200, 110, 600, 480, NAVY)
         self._rect(200, 110, 600, 5, (1, .76, .39))
         self.panels.append(pygame.Rect(0, 0, W, H))
-        self._center("L A K E S I D E    /    M E M O R Y", 500, 140, GOLD)
+        self._center("GestureQuest 3D", 500, 140, GOLD)
         self._center("1  Preview the target.   2  Rebuild it.   3  Submit.", 500, 178)
         self._center("Accuracy and time are scored separately.", 500, 204)
         self._rect(228, 243, 544, 197, (.225, .155, .26))

@@ -1,4 +1,6 @@
-# Lakeside Studio
+# GestureQuest 3D
+
+**Move. Rotate. Match.**
 
 CS-337 HCI & Computer Graphics · Zainab Hashmi (CMS 501868)
 
@@ -16,7 +18,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe demo_gesture_workspace.py
 ~~~
 
-You can also double-click **Start Lakeside Studio.cmd**. For manual camera startup use the following command.
+You can also double-click **Start GestureQuest 3D.cmd**. The previous launcher still works as a compatibility shortcut. For manual camera startup use the following command.
 
 ~~~powershell
 .\.venv\Scripts\python.exe demo_gesture_workspace.py --no-camera
@@ -27,6 +29,8 @@ No tool selection is required. Open your hand to arm tracking. Keep your wrist a
 Choose **Learn gestures** for a practice mug or **Use mouse instead** to choose a level. The app starts maximized. F11 toggles borderless desktop fullscreen. Learn gestures asks for camera access unless you used --no-camera. You can also request access with Start camera, C or K. Allow camera authorizes this session only. Not now or Escape keeps the camera off. Stop camera releases capture. Windows controls device access separately. The diagram displays landmarks. The studio never displays raw camera frames.
 
 Foundations uses the mug, camera and cactus. Precision Challenge uses a toy airplane, small house and desk lamp. Study the layout in Preview, then choose **Start Game**. Match each prop to its cyan outline, using the numeric placement guide. Hold all three matches for 0.7 seconds to finish automatically. **Check placement** gives early feedback on unfinished attempts. A passing Foundations attempt unlocks Precision Challenge. You can turn outlines off in Preview for memory play. Turning them on during an attempt counts as assistance for that attempt.
+
+During an attempt, choose **Quit game** in the header or pause menu, or close the window. Keep playing or Escape cancels and returns to the previous playing or paused state. Confirming ends the attempt without scoring it. Completed progress keeps its existing location and format.
 
 ## Controls
 
@@ -314,7 +318,7 @@ This demo does not require a webcam.
 | src/graphics/renderer.py | Rendering, lighting, grid, axes, highlighting and virtual pointer |
 | src/graphics/picking.py | Ray casting and object intersection calculations |
 | demo_workspace.py | Standalone graphics demo |
-| demo_gesture_workspace.py | Lakeside Studio |
+| demo_gesture_workspace.py | GestureQuest 3D |
 | requirements-graphics.txt | Graphics dependencies |
 | tests/test_picking.py | Automated object picking tests |
 
@@ -382,9 +386,9 @@ The second function accepts normalized webcam coordinates and allows integration
 
 ## Experimental Hand Gesture Integration
 
-> **Historical section.** `demo_gesture_workspace.py` has since become the
-> Lakeside Studio. Its current setup, controls and camera behaviour are
-> documented in [Lakeside Studio](#lakeside-studio) at the top
+> **Historical section.** `demo_gesture_workspace.py` has since become
+> GestureQuest 3D. Its current setup, controls and camera behaviour are
+> documented in [GestureQuest 3D](#gesturequest-3d) at the top
 > of this README; the notes below describe the earlier integration milestone.
 
 A separate integration demo connects the graphics, hand tracking and object manipulation modules.

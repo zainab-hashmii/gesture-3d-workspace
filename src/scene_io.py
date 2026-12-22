@@ -75,7 +75,7 @@ def validate(data, controls) -> dict:
     if not isinstance(data, dict):
         raise SceneFileError("The file must contain a JSON object.")
     if data.get("schema") != SCHEMA:
-        raise SceneFileError("This is not a Lakeside scene file.")
+        raise SceneFileError("This is not a GestureQuest 3D scene file.")
     if data.get("version") != VERSION:
         raise SceneFileError(f"Unsupported scene version {data.get('version')!r} (expected {VERSION}).")
     if data.get("kind") != KIND:

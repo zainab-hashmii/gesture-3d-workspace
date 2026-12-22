@@ -311,6 +311,7 @@ class Game:
             pass
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             self.notice = "Progress unreadable. Starting fresh."
+        self.saved_best = self.best.copy()
         self.index = self.step = 0
         self.phase = "Welcome"
         self.outlines = True
@@ -332,8 +333,16 @@ class Game:
             temp = self.path.with_suffix(".tmp")
             temp.write_text(json.dumps(dict(version=2, best=self.best)), encoding="utf8")
             temp.replace(self.path)
+            self.saved_best = self.best.copy()
         except OSError:
             self.notice = "Could not save progress."
+
+    def ensure_progress_saved(self):
+        """Retry a failed write without submitting the current attempt."""
+        if self.saved_best != self.best or (self.best and not self.path.is_file()):
+            self.save()
+            return self.saved_best == self.best and self.path.is_file()
+        return True
 
     def setup(self, poses):
         self.aligned_since = None
