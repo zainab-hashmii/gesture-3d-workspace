@@ -1,9 +1,11 @@
-"""Two authored XY challenges, independent of the window and camera."""
+"""Progressive XY challenges, independent of the window and camera."""
 
 from dataclasses import dataclass
 import json
 from math import hypot, isfinite
 from pathlib import Path
+from random import Random
+from functools import lru_cache
 from .history import History
 from .interaction import Interaction, NAMES
 from .object_manipulation import ObjectManipulator
@@ -28,6 +30,19 @@ class StudioInteraction(Interaction):
         pass
 
     precision = snap_position = snap_rotation = fixed_mode
+
+    def mouse_turn_to(self, xy):
+        """One degree per logical pixel, anchored to the initial orientation."""
+        a = self.active
+        if a is not None and a.anchor is not None:
+            return self.turn_by(a.anchor[0] - xy[0])
+
+    def wheel_turn(self, key, clicks, now, *, fine=False):
+        if self.active or not clicks:
+            return
+        if key is not None:
+            self.controls.select(key)
+        return self.scroll_turn(clicks, now, degrees=1 if fine else 15)
 
 
 # The shared tracker names the index/middle V pose RESET for the older
@@ -99,7 +114,7 @@ class Palm:
                     self.i.end(now)
                     self.action = None
                 self.armed = True
-                self.hint = "Point and hold to select"
+                self.hint = "Point to select or pinch a prop to move"
                 self.aim(result, now, pick)
             return
         self.open_frames = 0
@@ -137,6 +152,11 @@ class Palm:
             if not self.armed:
                 return
             self.armed = False
+            # Pick once at grab time so crossing another prop never redirects a drag.
+            if pose == Gesture.PINCH:
+                key = pick(result.hand.landmarks[8][:2])
+                if key is not None:
+                    self.i.controls.select(key)
             if self.i.controls.selected_object is None:
                 self.hint = "Point at an object first"
                 return
@@ -225,7 +245,7 @@ class Level:
 LEVELS = (
     Level("Foundations", 0.32, 10, arrangement((-2.5, 0.75, 15), (0.25, 1, -15), (2.75, 0.75, 15))),
     Level(
-        "Precision Challenge",
+        "Memory Challenge",
         0.20,
         6,
         arrangement((2.75, 0.8, 45), (-2.75, 0.8, -30), (0, 1, -45), keys=MINIATURES),
@@ -284,22 +304,42 @@ def evaluate(level, controls, seconds, assisted):
     )
 
 
+@lru_cache(maxsize=32)
+def level_at(index):
+    """Keep retries reproducible, with distinct columns and touchpad-friendly turns."""
+    if index < len(LEVELS):
+        return LEVELS[index]
+    rng = Random(index)
+    base = LEVELS[index % 2]
+    columns = rng.sample([-2.7, 0, 2.7], 3)
+    angles = rng.sample([-60, -45, -30, -15, 15, 30, 45, 60], 3)
+    poses = arrangement(
+        *((x, rng.choice([0.15, 0.55, 0.95]), angle) for x, angle in zip(columns, angles)),
+        keys=tuple(p.key for p in base.start),
+    )
+    return Level("Memory Challenge", 0.20, 6, poses, base.start)
+
+
 class Game:
-    HOLD_SECONDS = 0.7
+    PAGE_SIZE = 4
     CELEBRATION_SECONDS = 2.5
 
     def __init__(self, path=Path.home() / ".lakeside-progress.json"):
         self.path = path
         self.notice = ""
         self.best = {}
+        self.reached = self.page = 0
         try:
             data = json.loads(path.read_text(encoding="utf8"))
             if data["version"] in (1, 2) and isinstance(data["best"], dict):
+                reached = data.get("reached", 0)
+                if type(reached) is int and 0 <= reached < 10**9:
+                    self.reached = reached
                 for k, v in data["best"].items():
                     if data["version"] == 1 and k.startswith("1"):
                         continue  # old prop set, keep the Foundations unlock
                     if (
-                        k in ("0A", "0M", "1A", "1M")
+                        k.endswith(("A", "M")) and k[:-1].isascii() and k[:-1].isdigit() and len(k) <= 10
                         and isinstance(v, list)
                         and len(v) == 2
                         and all(type(n) in (int, float) and isfinite(n) for n in v)
@@ -307,11 +347,13 @@ class Game:
                         and v[1] >= 0
                     ):
                         self.best[k] = v
+                        self.reached = max(self.reached, int(k[:-1]) + 1)
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             self.notice = "Progress unreadable. Starting fresh."
         self.saved_best = self.best.copy()
+        self.saved_reached = self.reached
         self.index = self.step = 0
         self.phase = "Welcome"
         self.outlines = True
@@ -322,30 +364,37 @@ class Game:
 
     @property
     def unlocked(self):
-        return any(k.startswith("0") for k in self.best)
+        return self.reached > 0
 
     @property
     def level(self):
-        return LEVELS[self.index]
+        return level_at(self.index)
+
+    @property
+    def memory_seconds(self):
+        return 6 - self.index if self.index <= 4 else 1 + 1 / (self.index - 3)
+
+    def preview_fraction(self, now):
+        return max(0, min(1, (self.preview_deadline - now) / self.memory_seconds))
 
     def save(self):
         try:
             temp = self.path.with_suffix(".tmp")
-            temp.write_text(json.dumps(dict(version=2, best=self.best)), encoding="utf8")
+            temp.write_text(json.dumps(dict(version=2, best=self.best, reached=self.reached)), encoding="utf8")
             temp.replace(self.path)
             self.saved_best = self.best.copy()
+            self.saved_reached = self.reached
         except OSError:
             self.notice = "Could not save progress."
 
     def ensure_progress_saved(self):
         """Retry a failed write without submitting the current attempt."""
-        if self.saved_best != self.best or (self.best and not self.path.is_file()):
+        if self.saved_reached != self.reached or self.saved_best != self.best or ((self.best or self.reached) and not self.path.is_file()):
             self.save()
-            return self.saved_best == self.best and self.path.is_file()
+            return self.saved_reached == self.reached and self.saved_best == self.best and self.path.is_file()
         return True
 
     def setup(self, poses):
-        self.aligned_since = None
         self.won_at = None
         self.c = ObjectManipulator([p.model() for p in poses])
         if self.phase != "Free Play":
@@ -375,19 +424,32 @@ class Game:
 
     def menu(self):
         self.phase = "Level Select"
+        self.page = self.reached // self.PAGE_SIZE
         self.setup(START)
 
     def preview(self, index):
-        if index not in (0, 1) or (index and not self.unlocked):
+        if not 0 <= index <= self.reached:
             return
         self.phase, self.index = "Preview", index
-        self.outlines = True
+        self.outlines = index == 0
+        self.preview_deadline = None
         self.seconds = 0
         self.result = None
         self.setup(self.level.poses)
 
+    def advance_preview(self, now):
+        """Time the memory target from its first rendered frame."""
+        if self.phase != "Preview" or self.index == 0:
+            return
+        if self.preview_deadline is None:
+            self.preview_deadline = now + self.memory_seconds
+        if now >= self.preview_deadline:
+            self.start(now)
+
     def start(self, now):
         if self.phase != "Preview":
+            return
+        if self.index > 0 and (self.preview_deadline is None or now < self.preview_deadline):
             return
         self.phase = "Playing"
         self.setup(self.level.start)
@@ -396,6 +458,8 @@ class Game:
         self.result = None
 
     def toggle(self):
+        if self.index > 0:
+            return
         self.outlines = not self.outlines
         if self.phase == "Playing":
             self.assisted |= self.outlines
@@ -404,7 +468,6 @@ class Game:
         return self.seconds + (now - self.since if self.phase == "Playing" else 0)
 
     def pause(self, now):
-        self.aligned_since = None
         if self.phase == "Playing":
             self.i.end(now)
             self.palm.lost(now)
@@ -413,27 +476,18 @@ class Game:
         elif self.phase == "Paused":
             self.since, self.phase = now, "Playing"
 
+    def update(self, now):
+        """Return live placement feedback without committing the attempt."""
+        if self.phase == "Playing":
+            return evaluate(self.level, self.c, self.elapsed(now), self.assisted)
+
     def submit(self, now):
-        return self.update(now, check=True)
-
-    def update(self, now, *, check=False):
-        """Sample the same score for placement hints, manual checks and automatic wins."""
-        if self.phase != "Playing":
+        r = self.update(now)
+        if r is None:
             return None
-        r = evaluate(self.level, self.c, self.elapsed(now), self.assisted)
-        if r.passed:
-            if self.aligned_since is None:
-                self.aligned_since = now
-            if now < self.aligned_since + self.HOLD_SECONDS:
-                return r
-        else:
-            self.aligned_since = None
-            if not check:
-                return r
-
-        # Leave Playing before publishing the result, even when a grab is held.
         self.pause(now)
-        self.phase = "Completion" if r.passed and self.index == 1 else "Results"
+        self.phase = "Results"
+        self.reached = max(self.reached, self.index + 1)
         self.result = r
         self.rounds[self.index] = r
         if r.passed:
@@ -443,5 +497,6 @@ class Game:
             old = self.best.get(key, [0, 0])
             if (score[0], -score[1]) > (old[0], -old[1]):
                 self.best[key] = score
-                self.save()
+        if self.best != self.saved_best or self.reached != self.saved_reached:
+            self.save()
         return r

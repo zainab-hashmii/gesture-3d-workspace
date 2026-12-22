@@ -190,13 +190,13 @@ class Interaction:
         return self.history.record(merge.capitalize(), run,
                                    merge_key=(merge, obj.object_id), now=now)
 
-    def scroll_turn(self, clicks: int, now: float):
+    def scroll_turn(self, clicks: int, now: float, *, degrees=None):
         if self.active is not None:
             return None
         obj = self.controls.selected_object
         if obj is None:
             return self.controls.rotate((0, 0, 0))
-        _, turn = self.steps()
+        turn = self.steps()[1] if degrees is None else degrees
         rotation = obj.rotation.copy()
         rotation[2] += clicks * turn
         return self.history.record(

@@ -2,9 +2,9 @@
 
 ## Flow
 
-Welcome opens either a seven-step practice session or Level Select. Practice uses a separate mug, controller and history. Next and Skip work without tracking. Replaying from Help preserves the previous session and pauses active play. Closing Help restores the previous playing or paused state. Finishing the first tutorial previews Foundations. Skip opens level selection. Both paths require an explicit Start Game.
+Welcome opens either a seven-step practice session or Level Select. Practice uses a separate mug, controller and history. Next and Skip work without tracking. Replaying from Help preserves the previous session and pauses active play. Closing Help restores the previous playing or paused state. Start Level 1 at the end of the tutorial enters Foundations directly. Skip opens level selection.
 
-Level Select → Preview → Start Game → Playing → Results. Restart and retry return to Preview. Only Playing accumulates monotonic time. Submitting freezes the score and stops input. Inspect scene shows the final arrangement. The same passing score must persist for 0.7 seconds of play. A mismatch or pause restarts that interval. The game freezes the result and plays 2.5 seconds of UI confetti. Level 1 offers Continue to Level 2. Completion shows both results and supports replay, level selection and Free Play. Scene changes recreate history. Pause preserves it.
+From Level Select, Foundations waits for Start Game. Memory Challenge starts with five seconds of study time and shortens the preview with each new level. A shrinking line shows remaining time. The game automatically begins unassisted play without outlines, hints or live accuracy. Restart and retry return to Preview. Only Playing accumulates monotonic time. Submitting freezes the score and stops input. Inspect scene shows the final arrangement. Alignment alone never submits an attempt. With outlines enabled, the Submit button displays live accuracy. Passing attempts trigger confetti. Next Level has keyboard focus after every submission. Try Again, Level Select and Inspect scene remain available. Scene changes recreate history. Pause preserves it.
 
 ## Camera consent
 
@@ -33,13 +33,13 @@ The toy airplane has a propeller, wheels and raised tail. The house has an offse
 | Level | Model target triples (X, Y, degrees) | Position tolerance | Angle tolerance |
 | --- | --- | --- | --- |
 | Foundations | Mug, camera, cactus · (−2.5, .75, 15), (.25, 1, −15), (2.75, .75, 15) | .32 | 10° |
-| Precision Challenge | Toy airplane, small house, desk lamp · (2.75, .8, 45), (−2.75, .8, −30), (0, 1, −45) | .20 | 6° |
+| Memory Challenge | Toy airplane, small house, desk lamp · (2.75, .8, 45), (−2.75, .8, −30), (0, 1, −45) | .20 | 6° |
 
 Foundations props start at Y −1.75 and zero turn, with X −2.75, 0 and 2.75. Level 2 starts at Y −1.70 with X −2.8, 0 and 2.8 and zero turn. XY bounds are [−3.5, 3.5] and [−2, 1.5]. All six models have asymmetric details, so a full 360° is the only equivalent turn.
 
 For each prop, position accuracy is 100 × max(0, 1 − Euclidean XY distance / 7). Seven units span the editable width. Rotation accuracy is 100 × (1 − absolute shortest angle / 180). Average each component across the three IDs, then weight the components equally. Time has no effect on accuracy. A pass requires at least 90% overall and both tolerances on every prop. The guide reports distance and the largest remaining axis direction. A solid cyan contour and check mark denote alignment.
 
-Version 1 Foundations passes retain their unlock. Old Level 2 records are excluded because the prop set changed. Schema version 2 stores best passing accuracy and elapsed seconds by level and assistance category, breaking equal accuracy by shorter time. Level 1 records unlock Level 2. A memory result and an assisted result describe different tasks and are tracked separately.
+Version 1 Foundations passes retain their unlock. Old Level 2 records are excluded because the prop set changed. Schema version 2 stores best passing accuracy and elapsed seconds by level and assistance category, breaking equal accuracy by shorter time. The reached field stores the highest available zero-based index independently of passing records. A memory result and an assisted result describe different tasks and are tracked separately.
 
 ## Contrast
 

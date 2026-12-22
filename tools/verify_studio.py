@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pygame as pg
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from src.camera_controller import ACTIVE, CameraFrame
 from src.gesture_recognition import Gesture, GestureRecognizer, Hand
 import numpy as np
@@ -121,7 +121,7 @@ def verify():
             click("back")
             click("next")
             click("next")
-            assert g.phase == "Preview" and g.elapsed(time.monotonic()) == 0
+            assert g.phase == "Playing" and g.index == 0 and g.outlines
             click("levels")
             click("learn")
             click("skip")
@@ -129,7 +129,15 @@ def verify():
             for j in range(2):
                 assert g.phase == "Preview"
                 draw("preview" + str(j + 1))
-                click("start")
+                if j == 0:
+                    click("start")
+                else:
+                    assert "start" not in a.ui.buttons and "outline" not in a.ui.buttons
+                    deadline = time.monotonic() + 6
+                    while g.phase == "Preview" and time.monotonic() < deadline:
+                        draw()
+                        pg.time.wait(10)
+                    assert not g.outlines and not g.assisted and "outline" not in a.ui.buttons
                 assert g.phase == "Playing"
                 assert "Move" not in a.ui.buttons and "Rotate" not in a.ui.buttons
                 draw("level" + str(j + 1))
@@ -214,10 +222,35 @@ def verify():
                 for o in g.c.objects:
                     center(o)
                 click("zoom")
+                # Drive the real wheel handler without moving the user's cursor.
+                prop = g.c.objects[1]
+                mouse(pg.MOUSEBUTTONDOWN, center(prop))
+                mouse(pg.MOUSEBUTTONUP, center(prop))
+                draw()
+                for step, angle in ((15, 15), (-1, 14), (1, 15), (-15, 0)):
+                    click(f"turn:{step}")
+                    assert prop.rotation[2] == angle
+                x, y = center(prop)
+                with patch.object(pg.key, "get_mods", return_value=pg.KMOD_SHIFT):
+                    mouse(pg.MOUSEBUTTONDOWN, (x, y))
+                mouse(pg.MOUSEMOTION, (x - 30, y))
+                assert prop.rotation[2] == 30
+                mouse(pg.MOUSEBUTTONUP, (x - 30, y))
+                click("turn:-15")
+                click("turn:-15")
+                assert prop.rotation[2] == 0
+                pos = tuple(round(n * a.v.k + o) for n, o in zip(center(prop), a.v.offset))
+                with patch.object(pg.mouse, "get_pos", return_value=pos):
+                    for clicks, mods, expected in (
+                        (1, 0, 15), (-1, pg.KMOD_SHIFT, 14), (-14, pg.KMOD_SHIFT, 0)
+                    ):
+                        with patch.object(pg.key, "get_mods", return_value=mods):
+                            a.event(pg.event.Event(pg.MOUSEWHEEL, y=clicks), time.monotonic())
+                        assert g.c.selected_object is prop and prop.rotation[2] == expected
                 for p, o in zip(g.level.poses, g.c.objects):
                     x, y = center(o)
                     mouse(pg.MOUSEBUTTONDOWN, (x, y), 3)
-                    end = (x - 2 * p.z_angle, y)
+                    end = (x - p.z_angle, y)
                     mouse(pg.MOUSEMOTION, end)
                     if not j and o == g.c.objects[0]:
                         assert g.i.active.kind == "turn" and o.rotation[2] == 15
@@ -233,12 +266,14 @@ def verify():
                     mouse(pg.MOUSEBUTTONUP, end)
                     draw()
                 draw("aligned" + str(j + 1))
-                deadline = time.monotonic() + 3
-                while g.phase == "Playing" and time.monotonic() < deadline:
-                    draw()
-                    pg.time.wait(10)
+                pg.time.wait(800)
+                draw()
+                assert g.phase == "Playing" and g.result is None and a.editable
+                click("submit")
+                if j == 0:
+                    assert a.ui.focus == "continue"
                 assert g.result and g.won_at is not None and not a.editable
-                assert ("retry" if j else "continue") in a.ui.buttons
+                assert {"retry", "continue", "levels"} <= a.ui.buttons.keys()
                 assert "levels" in a.ui.buttons
                 while time.monotonic() - g.won_at < 0.95:
                     draw()
@@ -259,10 +294,19 @@ def verify():
                     pg.display.set_mode((1920, 1080), pg.DOUBLEBUF | pg.OPENGL | pg.RESIZABLE)
                     a.v.resize()
                     click("continue")
-            assert g.phase == "Completion"
+            assert g.phase == "Results"
             draw("completion")
+            click("continue")
+            assert g.index == 2 and g.phase == "Preview"
+            while g.phase == "Preview":
+                draw()
+                pg.time.wait(15)
+            click("submit")
+            assert not g.result.passed and a.ui.focus == "continue"
+            assert {"retry", "continue", "levels"} <= a.ui.buttons.keys()
+            draw("miss")
             click("retry")
-            assert g.phase == "Preview" and g.index == 1 and g.won_at is None
+            assert g.phase == "Preview" and g.index == 2 and g.won_at is None
             click("levels")
             click("confirm")
             click("close")

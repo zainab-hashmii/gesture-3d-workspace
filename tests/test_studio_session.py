@@ -28,6 +28,28 @@ class SessionTests(unittest.TestCase):
     def key(self, k):
         self.a.key(pg.event.Event(pg.KEYDOWN, key=k, mod=0), 10)
 
+    def test_tutorial_launches_scored_level(self):
+        a = self.a
+        a.g.tutorial()
+        for n in range(7):
+            a.act("next", 10 + n)
+        g = a.g
+        self.assertEqual((g.phase, g.index, g.elapsed(17)), ("Playing", 0, 1))
+        self.assertTrue(g.outlines)
+        self.assertEqual(len(g.c.objects), 3)
+        self.assertFalse(g.unlocked)
+        for obj, target in zip(g.c.objects, g.level.poses):
+            obj.position[:] = target.x, target.y, 0
+            obj.rotation[2] = target.z_angle
+        g.update(18)
+        a.act("submit", 19)
+        self.assertEqual(a.ui.focus, "continue")
+        self.assertTrue(g.result.passed)
+        self.assertTrue(g.unlocked)
+        a.ui.buttons["continue"] = True
+        self.key(pg.K_RETURN)
+        self.assertEqual((g.phase, g.index), ("Preview", 1))
+
     def test_all_start_routes(self):
         a = self.a
         for route in (
@@ -259,9 +281,10 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(g.history.counts(), (0, 0))
         self.assertEqual(g.elapsed(100), 0)
         self.assertEqual(set(PARTS), {o.object_id for o in g.c.objects})
-        g.start(100)
+        g.advance_preview(95)
+        g.advance_preview(100)
         self.assertEqual(set(PARTS), {p.key for p in g.level.poses})
-        self.assertTrue(g.assisted)
+        self.assertFalse(g.assisted)
         for o, p in zip(g.c.objects, g.level.poses):
             self.assertEqual(o.object_id, p.key)
             o.position[:] = p.x, p.y, 0
@@ -331,11 +354,12 @@ class SessionTests(unittest.TestCase):
             obj.position[:] = target.x, target.y, 0
             obj.rotation[2] = target.z_angle
         g.update(6)
-        g.update(7)
+        g.submit(7)
         g.preview(1)
-        g.start(8)
+        g.advance_preview(8)
+        g.advance_preview(13)
         for event in (pg.WINDOWCLOSE, pg.QUIT):
-            a.event(pg.event.Event(event), 9)
+            a.event(pg.event.Event(event), 14)
             self.assertTrue(a.running)
             self.assertEqual(a.dialog, "Quit")
         a.act("close", 16)

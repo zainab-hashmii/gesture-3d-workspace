@@ -37,7 +37,7 @@ The first approved live check reached Active after 3.4 seconds. Six pinch releas
 
 The camera was released. No webcam footage was saved or uploaded. The PNG files are application framebuffers from camera-off runs.
 
-## Automatic completion
+## Previous build only ? automatic completion (superseded by manual submission)
 
 PASS — Partial alignment, interrupted alignment, preview, tutorial and pause did not win. One sustained pass froze the timer and edit, saved once, and stayed frozen across repeated checks. Replay and level changes cleared the hold and animation. The camera-off desktop harness completed both levels with mouse input, waited through the overlay, inspected each scene and exercised Continue and Replay.
 

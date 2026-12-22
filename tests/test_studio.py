@@ -89,9 +89,10 @@ class StudioTests(unittest.TestCase):
     def test_unlock_and_save_once(self):
         g = self.play()
         g.submit(12)
+        self.assertTrue(g.unlocked)
+        self.assertFalse(g.best)
         g.preview(1)
-        self.assertEqual(g.phase, "Results")
-        self.assertFalse(g.unlocked)
+        self.assertEqual(g.phase, "Preview")
         self.play()
         self.solve(g)
         g.update(19)
@@ -154,6 +155,36 @@ class StudioTests(unittest.TestCase):
         for _ in range(2):
             self.feed(opened=True)
 
+    def test_pinch_selects_once_and_keeps_drag_on_that_prop(self):
+        g = self.play()
+        self.release()
+        second = g.c.objects[1]
+        before = second.position.copy()
+        for x, key in ((0.5, second.object_id), (0.55, "cube-1")):
+            frame = GestureResult(10, Hand(((x, 0.5, 0),) * 21), Gesture.PINCH)
+            g.palm.feed(frame, 11, lambda xy: key)
+            self.assertIs(g.c.selected_object, second)
+        self.assertGreater(second.position[0], before[0])
+
+    def test_wheel_hover_fine_and_drag_lock(self):
+        g = self.play()
+        first, second, _ = g.c.objects
+        g.i.wheel_turn(second.object_id, -1, 11)
+        self.assertIs(g.c.selected_object, second)
+        self.assertEqual(delta(second.rotation[2], 0), -15)
+        g.i.wheel_turn(None, 1, 12, fine=True)
+        self.assertEqual(delta(second.rotation[2], 0), -14)
+        g.i.begin_turn("mouse", (100, 80))
+        g.i.wheel_turn(first.object_id, 1, 13)
+        self.assertIs(g.c.selected_object, second)
+        g.i.mouse_turn_to((55, 80))
+        self.assertEqual(delta(second.rotation[2], 0), 31)
+        g.i.mouse_turn_to((145, 80))
+        self.assertEqual(delta(second.rotation[2], 0), -59)
+        g.i.cancel()
+        self.assertEqual(delta(second.rotation[2], 0), -14)
+        self.assertEqual(first.rotation[2], 0)
+
     def test_turn_wrap_and_undo(self):
         g = self.play()
         self.assertEqual(delta(-179, 179), 2)
@@ -214,26 +245,20 @@ class StudioTests(unittest.TestCase):
             print(f"{fg} / {bg} = {ratio:.2f}")
             self.assertGreaterEqual(ratio, minimum)
 
-    def test_partial_and_interrupted_hold(self):
+    def test_passing_alignment_stays_editable_until_submission(self):
         g = self.play()
         self.solve(g)
-        # Only the mug is aligned.
-        g.c.objects[1].position[0] += 1
-        g.c.objects[2].rotation[2] += 20
-        g.update(11)
-        g.update(14)
-        self.assertIsNone(g.aligned_since)
-        self.solve(g)
-        g.update(15)
-        g.submit(15.69)
+        g.c.objects[0].position[0] += 0.15
+        self.assertTrue(g.update(11).passed)
+        self.assertLess(g.update(100).accuracy, 100)
+        self.assertEqual(g.phase, "Playing")
         self.assertIsNone(g.result)
-        g.c.objects[2].rotation[2] += 11
-        g.update(15.695)
-        self.solve(g)
-        g.update(16)
-        g.update(16.6)
-        self.assertFalse(g.unlocked)
         self.assertIsNone(g.won_at)
+        self.assertFalse(g.unlocked)
+        self.assertFalse(self.path.exists())
+        self.solve(g)
+        self.assertEqual(g.submit(101).accuracy, 100)
+        self.assertEqual(g.result.seconds, 91)
 
     def test_one_win_and_frozen_edit(self):
         from unittest.mock import patch
@@ -244,7 +269,7 @@ class StudioTests(unittest.TestCase):
         g.i.begin_drag("mouse", (10, 10))
         with patch.object(g, "save", wraps=g.save) as save:
             g.update(11)
-            g.update(11.7)
+            g.submit(11.7)
             result = g.result
             self.assertTrue(result.passed)
             self.assertLess(result.accuracy, 100)
@@ -258,7 +283,7 @@ class StudioTests(unittest.TestCase):
             save.assert_called_once()
             self.assertEqual(g.won_at, 11.7)
 
-    def test_nonplaying_and_hold_reset(self):
+    def test_nonplaying_and_manual_submission(self):
         g = self.g
         g.tutorial()
         self.assertIsNone(g.update(1))
@@ -275,14 +300,64 @@ class StudioTests(unittest.TestCase):
         g.pause(13)
         g.update(14)
         self.assertIsNone(g.result)
-        g.update(14.8)
+        g.submit(14.8)
         for index in (0, 1):
             g.preview(index)
             self.assertIsNone(g.won_at)
-            self.assertIsNone(g.aligned_since)
             self.assertIsNone(g.result)
-            g.start(16)
+            if index:
+                g.advance_preview(11)
+                g.advance_preview(16)
+            else:
+                g.start(16)
             self.solve(g)
             g.update(17)
-            g.update(18)
-            self.assertEqual(g.phase, "Completion" if index else "Results")
+            g.submit(18)
+            self.assertEqual(g.phase, "Results")
+
+    def test_memory_preview_and_replay(self):
+        g = self.play()
+        self.solve(g)
+        g.submit(12)
+        for now in (13, 50):
+            g.preview(1)
+            g.advance_preview(now)
+            g.start(now + 1)
+            g.advance_preview(now + 4.99)
+            self.assertEqual(g.phase, "Preview")
+            self.assertEqual(g.elapsed(now + 4.99), 0)
+            self.assertTrue(evaluate(g.level, g.c, 0, False).passed)
+            g.advance_preview(now + 5)
+            self.assertEqual(g.phase, "Playing")
+            self.assertEqual(g.elapsed(now + 6), 1)
+            self.assertFalse(g.update(now + 6).passed)
+            g.toggle()
+            self.assertFalse(g.outlines or g.assisted)
+            self.solve(g)
+            self.assertTrue(g.update(now + 12).passed)
+            self.assertIsNone(g.result)
+            self.assertFalse(g.submit(now + 13).assisted)
+            self.assertEqual(g.best["1M"], [100, 8])
+
+    def test_progressive_memory_after_misses(self):
+        g = self.play()
+        g.submit(11)
+        durations = []
+        for index in range(1, 9):
+            g = Game(self.path)
+            g.preview(index)
+            self.assertEqual(g.index, index)
+            g.advance_preview(0)
+            duration = g.memory_seconds
+            durations.append(duration)
+            self.assertAlmostEqual(g.preview_fraction(duration / 2), 0.5)
+            self.assertEqual(g.level.start[0].key, g.c.objects[0].object_id)
+            g.advance_preview(duration)
+            self.assertEqual(g.phase, "Playing")
+            self.assertFalse(g.outlines)
+            self.assertFalse(g.submit(10).passed)
+            self.assertFalse(g.best)
+        self.assertEqual(durations[:4], [5, 4, 3, 2])
+        self.assertTrue(all(a > b > 1 for a, b in zip(durations, durations[1:])))
+        g.menu()
+        self.assertEqual(g.page, 2)

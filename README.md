@@ -2,6 +2,12 @@
 
 **Move. Rotate. Match.**
 
+**Laptop touchpad** — Tap a prop, then tap +15° or -15° under Selection to turn it anticlockwise or clockwise. Use +1° and -1° for small corrections. For continuous rotation, hold Shift before starting a normal left drag on the prop and drag sideways. A normal drag without Shift moves the prop.
+
+Hover over a prop and scroll up to turn anticlockwise or down to turn clockwise (15° per notch). Hold Shift while scrolling for 1° steps. Over empty workspace the wheel turns the selected prop. Right-drag horizontally for continuous rotation.
+
+Finish Learn gestures with **Start Level 1** to play Foundations immediately. Match the three props to their outlines. Open your hand, then pinch directly over a prop to grab it. Point and hold still works for selecting without moving. For a preview before starting, use Level Select instead.
+
 Rebuild a lakeside still life using one hand, a mouse or the keyboard. The main application is **demo_gesture_workspace.py** at the repository root. Earlier standalone demos are documented below.
 
 ![Level 1 in play](docs/screenshots/studio-level1.png)
@@ -26,7 +32,9 @@ No tool selection is required. Open your hand to arm tracking. Keep your wrist a
 
 Choose **Learn gestures** for a practice mug or **Use mouse instead** to choose a level. The app starts maximized. F11 toggles borderless desktop fullscreen. Learn gestures asks for camera access unless you used --no-camera. You can also request access with Start camera, C or K. Allow camera authorizes this session only. Not now or Escape keeps the camera off. Stop camera releases capture. Windows controls device access separately. The diagram displays landmarks. The studio never displays raw camera frames.
 
-Foundations uses the mug, camera and cactus. Precision Challenge uses a toy airplane, small house and desk lamp. Study the layout in Preview, then choose **Start Game**. Match each prop to its cyan outline, using the numeric placement guide. Hold all three matches for 0.7 seconds to finish automatically. **Check placement** gives early feedback on unfinished attempts. A passing Foundations attempt unlocks Precision Challenge. You can turn outlines off in Preview for memory play. Turning them on during an attempt counts as assistance for that attempt.
+**Level 1 - Foundations.** Match the mug, camera and cactus to their outlines. With outlines enabled, the placement guide and live accuracy help you refine your answer. Choose Submit when ready. Every submission unlocks Next Level, even if the attempt falls outside tolerance.
+
+**Level 2 - Memory Challenge.** Study the airplane, house and lamp for five seconds. Remember their positions and angles. The objects then move to their starting row and the play timer begins. Rebuild the scene without outlines, hints or live scores. Submit when ready. A shrinking line shows the remaining study time. Try Again repeats the same layout and duration. Next Level changes the arrangement and shortens the preview to four, three, then two seconds. Further levels approach one second. Level Select lists reached levels.
 
 During an attempt, choose **Quit game** in the header or pause menu, or close the window. Keep playing or Escape cancels and returns to the previous playing or paused state. Confirming ends the attempt without scoring it. Completed progress keeps its existing location and format.
 

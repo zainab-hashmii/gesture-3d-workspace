@@ -4,7 +4,7 @@ from math import sin, cos, radians, hypot
 import pygame as pg
 from pathlib import Path
 from .studio_view import W, H, VIEW, INK, PANEL, WHITE, LINE, LILAC, CYAN
-from .studio_game import V_TURN, NAMES, STEPS, LEVELS
+from .studio_game import V_TURN, NAMES, STEPS, level_at
 from .camera_controller import ACTIVE, STARTING, ERROR
 
 
@@ -141,7 +141,13 @@ class Interface:
             t(NAMES[o.object_id].title(), 16, 482, 19, LILAC)
             t(f"X {o.position[0]:.2f}    Y {o.position[1]:.2f}", 16, 522)
             t(f"Z turn  {o.rotation[2]%360:.1f}°", 16, 554)
-        b("reset", "Reset object", 16, 614, 168, False, edit and o is not None)
+        if p in ("Playing", "Free Play"):
+            for row, step in enumerate((15, 1)):
+                for col, sign in enumerate((1, -1)):
+                    angle = step * sign
+                    b(f"turn:{angle}", f"{angle:+d}°", 16 + col * 88, 584 + row * 46,
+                      80, enabled=o is not None and not g.i.active)
+        b("reset", "Reset object", 16, 676, 168, False, edit and o is not None)
         t(cam.title, right, 76, 21, width=180 if cam.state == ACTIVE else 246)
         if a.diagram and a.cursor and a.landmarks:
             pts = [(x, y) for x, y, z in a.landmarks]
@@ -184,15 +190,21 @@ class Interface:
         if p in ("Playing", "Paused", "Preview", "Results", "Completion"):
             t(f"{g.index+1}   /   " + g.level.title, right, 262, 19, LILAC, width=246)
             t(f"Within {g.level.distance:.2f} units and {g.level.angle}°", right, 296, 17)
-            b(
-                "outline",
-                "Target outlines   " + ("ON" if g.outlines else "OFF"),
-                right,
-                339,
-                246,
-                g.outlines,
-                p != "Paused",
-            )
+            if g.index == 0:
+                b(
+                    "outline",
+                    "Target outlines   " + ("ON" if g.outlines else "OFF"),
+                    right,
+                    339,
+                    246,
+                    g.outlines,
+                    p != "Paused",
+                )
+            elif p == "Preview":
+                t("Remember the positions", right, 339, 18, CYAN)
+                t("and angles of all 3 props.", right, 369, 18, CYAN)
+            else:
+                t("Rebuild from memory", right, 339, 20, CYAN)
             if p != "Preview":
                 t(duration(g.elapsed(now)) + "    elapsed", right, 395, 22)
             if p == "Playing":
@@ -212,9 +224,21 @@ class Interface:
                     if g.outlines:
                         for j, line in enumerate(guidance(e)):
                             t(line, right, 485 + j * 27)
-                b("submit", "Check placement", right, 566, 246, True, h=49)
+                label = f"Submit ({a.live_accuracy:.2f}%)" if g.outlines else "Submit"
+                b("submit", label, right, 566, 246, True, h=49)
                 b("pause", "Pause", right, 626, 246)
                 b("retry", "Restart round", right, 675, 246)
+            elif p == "Preview" and g.index > 0:
+                t("Starts automatically", right, 441, 19)
+                t("No outlines or hints.", right, 481, 18)
+                t("Submit when ready.", right, 511, 18)
+                x = VIEW.centerx - 192
+                self.box((x, 77, 384, 70), INK)
+                t("Memorize the scene", VIEW.centerx, 82, 23, CYAN, True)
+                track = pg.Rect(x + 18, 123, 348, 8)
+                pg.draw.rect(self.s, LINE, track, border_radius=4)
+                track.width = round(track.width * g.preview_fraction(now))
+                pg.draw.rect(self.s, CYAN, track, border_radius=4)
             elif p == "Preview":
                 t("Ready to play", right, 408, 22)
                 for j, line in enumerate(
@@ -238,7 +262,7 @@ class Interface:
                     "Pinch to move",
                     "Turn fist or slide V sideways",
                     "Drag with the left button",
-                    "Right drag to turn",
+                    "Right drag or scroll to turn",
                     "Arrows move  ·  A / D turn",
                     "Esc cancels an edit",
                 )
@@ -419,102 +443,53 @@ class Interface:
 
         if p != "Welcome":
             line("GestureQuest 3D", 144, 16, LILAC)
-        if p in ("Results", "Completion") and g.result.passed:
+        if p in ("Results", "Completion"):
             r = g.result
-            pg.draw.circle(self.s, LILAC, (cx, cy - 172), 29)
-            pg.draw.lines(
-                self.s,
-                INK,
-                False,
-                [(cx - 14, cy - 173), (cx - 4, cy - 163), (cx + 15, cy - 182)],
-                5,
-            )
-            line("Level complete!", 257, 35)
-            line(
-                (
-                    "You completed GestureQuest 3D!"
-                    if g.index
-                    else "Foundations   /   Level 2 unlocked"
-                ),
-                310,
-                21,
-                LILAC,
-            )
-            line(f"{r.accuracy:.2f}% accuracy     ·     {r.seconds:.2f} s", 354, 25)
-            line(
-                f"Position {r.position:.1f}%    /    Rotation {r.rotation:.1f}%    /    "
-                + ("Assisted" if r.assisted else "Memory"),
-                397,
-                17,
-            )
-            if g.index:
-                first = g.rounds.get(0)
-                summary = (
-                    f"{first.accuracy:.2f}%   ·   {first.seconds:.2f} s"
-                    if first and first.passed
-                    else a.records(0)
+            heading = "Level complete" if r.passed else "Your result"
+            line(f"{heading}    /    {r.accuracy:.2f}%", 178, 32)
+            line(f"Position {r.position:.1f}%     /     Rotation {r.rotation:.1f}%     /     {r.seconds:.1f} s", 233)
+            mode = "Guided" if r.assisted else "Memory"
+            line(f"Level {g.index + 1}    /    {mode}    /    " +
+                 ("Passed" if r.passed else "Keep practising or move on"), 267, 17, LILAC)
+            for j, e in enumerate(r.errors):
+                line(
+                    NAMES[e.key].title() + "    /    "
+                    + ("\u2713 Aligned" if e.aligned else "    /    ".join(guidance(e))),
+                    310 + 36 * j, 18,
                 )
-                line("Foundations   /   " + summary, 431, 16, LINE)
-            action(
-                "retry" if g.index else "continue",
-                "Replay" if g.index else "Continue to Level 2",
-                465,
-                True,
-            )
-            action("levels", "Level Select", 521)
-            self.button("inspect", "Inspect scene", cx - 230, cy + 193, 220)
-            self.button("free", "Free Play", cx + 10, cy + 193, 220)
+            action("continue", "Next Level", 440, True)
+            self.button("retry", "Try Again", cx - 230, cy + 116, 222)
+            self.button("levels", "Level Select", cx + 8, cy + 116, 222)
+            action("inspect", "Inspect scene", 559)
         elif p == "Welcome":
             line("Welcome to GestureQuest 3D", 195, 36)
             line("Move. Rotate. Match.", 248, 21, LILAC)
             line("Rebuild a still life with your hands or mouse.", 280)
-            line("Two levels   ·   Assisted reconstruction", 320, 18, CYAN)
+            line("Guided practice followed by memory challenges", 320, 18, CYAN)
             action("learn", "Learn gestures", 405, True)
             action("levels", "Use mouse instead", 463)
             action("free", "Free Play", 521)
         elif p == "Level Select":
-            line("Choose a level", 182, 31)
-            for j, l in enumerate(LEVELS):
-                ok = not j or g.unlocked
-                action(
-                    str(j),
-                    f"{j+1}   {l.title}" + ("" if ok else "   /   Locked"),
-                    231 + j * 112,
-                    ok,
-                    ok,
-                )
-                line(
-                    "   ·   ".join(NAMES[o.key].title() for o in l.poses), 279 + j * 112, 16, LILAC
-                )
-                line(a.records(j) if ok else "Pass Foundations to unlock", 303 + j * 112, 16)
-            action("free", "Free Play", 460)
-            action("learn", "Replay tutorial", 515)
-            action("confirm", "Reset progress", 570)
+            line("Choose a level", 174, 28)
+            first = g.page * g.PAGE_SIZE
+            for row in range(g.PAGE_SIZE):
+                j = first + row
+                if j > g.reached + 1:
+                    break
+                ok = j <= g.reached
+                title = f"{j+1}   {level_at(j).title}"
+                action(str(j), title if ok else title + "   /   Locked", 222 + row * 71, j == g.reached, ok)
+                line(a.records(j) if ok else f"Submit Level {j} to unlock", 267 + row * 71, 15, LILAC)
+            if g.reached >= g.PAGE_SIZE:
+                self.button("older", "Previous", cx - 230, cy + 128, 222, enabled=g.page > 0)
+                self.button("newer", "More levels", cx + 8, cy + 128, 222,
+                            enabled=first + g.PAGE_SIZE <= g.reached)
+            for j, (key, title) in enumerate((("free", "Free Play"), ("learn", "Replay tutorial"), ("confirm", "Reset progress"))):
+                self.button(key, title, cx - 309 + j * 210, cy + 188, 198)
         elif p == "Reset":
-            line("Erase both levels and best results?", 236, 26)
+            line("Erase level progress and best results?", 236, 26)
             action("close", "Keep progress", 355, True)
             action("erase", "Erase local progress", 416)
-        elif p == "Results":
-            r = g.result
-            line(f"Try again    /    {r.accuracy:.2f}%", 180, 32)
-            line(
-                f"Position {r.position:.1f}%     Rotation {r.rotation:.1f}%     {r.seconds:.1f} s",
-                238,
-            )
-            line(
-                "Assisted reconstruction" if r.assisted else "Memory reconstruction", 274, 17, LILAC
-            )
-            for j, e in enumerate(r.errors):
-                line(
-                    NAMES[e.key].title()
-                    + "    /    "
-                    + ("✓ Aligned" if e.aligned else "    ·    ".join(guidance(e))),
-                    320 + 37 * j,
-                    18,
-                )
-            action("retry", "Try again", 449, True)
-            action("inspect", "Inspect scene", 507)
-            action("levels", "Level Select", 565)
 
     def confetti(self, cx, cy, t):
         """Two deterministic sprays on the HUD. No simulation or per-frame allocation of surfaces."""
@@ -595,9 +570,9 @@ class Interface:
                     "Mouse alternative: click the mug.",
                     "Mouse alternative: left drag.",
                     "Release the left button.",
-                    "Mouse alternative: right drag.",
-                    "Release the right button.",
-                    "Or press Ctrl + Z.",
+                    "Touchpad: hold Shift and drag the mug sideways.",
+                    "Release the drag, then let go of Shift.",
+                    "Ctrl + Z to undo. Level 1: match all three outlines.",
                 )[j]
             ),
             x + 22,
@@ -606,8 +581,9 @@ class Interface:
             CYAN,
         )
         self.hand(x + 570, y + 78, (3, 0, 1, 3, 2, 3, 3)[j], pg.time.get_ticks() / 1000)
+        finish = "Return to game" if a.saved_game else "Start Level 1"
         for n, (k, t) in enumerate(
-            (("back", "Back"), ("skip", "Skip tutorial"), ("next", "Finish" if j == 6 else "Next"))
+            (("back", "Back"), ("skip", "Skip tutorial"), ("next", finish if j == 6 else "Next"))
         ):
             self.button(k, t, x + 21 + n * 202, y + 143, 190, n == 2, n != 0 or j > 0)
 
@@ -699,7 +675,7 @@ class Interface:
             rows = (
                 ("Select an object", "Click a prop or press 1 / 2 / 3"),
                 ("Move in XY", "Left drag or arrow keys"),
-                ("Turn around Z", "Right drag or wheel   ·   A / D in a challenge"),
+                ("Rotate", "Tap ±15° or ±1° under Selection, or Shift + drag"),
                 ("Undo / redo", "Ctrl + Z   /   Ctrl + Y"),
                 ("Reset selected / all", "R   /   T"),
                 ("Cancel edit / pause", "Esc"),
@@ -716,11 +692,11 @@ class Interface:
             for j, msg in enumerate(
                 (
                     "Learn the gestures or use the mouse.",
-                    "Preview the target arrangement.",
-                    "Choose Start Game to start the timer.",
-                    "Move into each outline and match the angle.",
-                    "Hold all three matches for 0.7 seconds to finish.",
-                    "Pass Level 1 to unlock the airplane, house and lamp.",
+                    "Level 1: match each outline and angle.",
+                    "Memorize the scene before the line runs out.",
+                    "Rebuild it from memory without outlines or hints.",
+                    "Adjust your placement, then choose Submit when ready.",
+                    "Each new memory level gives you less time to study.",
                 )
             ):
                 y = cy - 170 + j * 50

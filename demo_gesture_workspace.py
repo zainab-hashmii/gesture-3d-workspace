@@ -196,7 +196,7 @@ class Studio:
             g.i.end(now)
             self.mouse = None
         g.palm.lost(now)
-        if k in ("levels", "learn", "free", "skip", "retry", "0", "1", "continue", "next", "back"):
+        if k.isdigit() or k in ("levels", "learn", "free", "skip", "retry", "continue", "next", "back"):
             self.success = self.inspect = False
             self.frames = 0
             self.dialog = None
@@ -227,6 +227,7 @@ class Studio:
             g.next_step()
             if g.phase == "Level Select" and not self.saved_game:
                 g.preview(0)
+                g.start(now)
         elif k == "back":
             g.step = max(0, g.step - 1)
         elif k.startswith("page"):
@@ -252,10 +253,13 @@ class Studio:
             self.dialog = "Reset"
         elif k == "erase":
             g.best.clear()
+            g.reached = g.page = 0
             g.rounds.clear()
             g.save()
             self.dialog = None
-        elif k in ("0", "1"):
+        elif k in ("older", "newer"):
+            g.page = max(0, min(g.reached // g.PAGE_SIZE, g.page + (1 if k == "newer" else -1)))
+        elif k.isdigit():
             g.preview(int(k))
         elif k == "start":
             g.start(now)
@@ -263,8 +267,8 @@ class Studio:
             g.preview(g.index)
         elif k == "submit":
             g.submit(now)
-        elif k == "continue" and g.phase == "Results" and g.result.passed and g.index == 0:
-            g.preview(1)
+        elif k == "continue" and g.phase == "Results" and g.result:
+            g.preview(g.index + 1)
         elif k == "inspect":
             self.inspect = not self.inspect
         elif k == "pause":
@@ -283,6 +287,9 @@ class Studio:
         elif self.editable:
             if k in NAMES:
                 g.c.select(k)
+            elif k.startswith("turn:"):
+                degrees = int(k.split(":")[1])
+                g.i.scroll_turn(1, now, degrees=degrees)
             elif k == "undo":
                 if g.history.undo() and g.step == 6:
                     self.success = True
@@ -307,6 +314,8 @@ class Studio:
                 self.g.pause(now)
             self.resume_after_dialog = False
         self.ui.focus = "deny" if self.dialog == "Consent" else None
+        if not self.dialog and g.phase == "Results" and g.result and not self.inspect:
+            self.ui.focus = "continue"
         self.ui.buttons.clear()
 
     def key(self, e, now):
@@ -398,7 +407,10 @@ class Studio:
         elif e.type == pg.MOUSEWHEEL and self.editable:
             pt = self.v.logical(pg.mouse.get_pos())
             if VIEW.collidepoint(pt) and not u.hit(pt) and g.phase != "Tutorial":
-                g.i.scroll_turn(e.y, now)
+                g.i.wheel_turn(
+                    self.v.pick(pt, g.c), e.y, now,
+                    fine=bool(pg.key.get_mods() & pg.KMOD_SHIFT),
+                )
         elif e.type in (pg.MOUSEBUTTONDOWN, pg.MOUSEBUTTONUP, pg.MOUSEMOTION):
             pt = self.v.logical(e.pos)
             if e.type == pg.MOUSEBUTTONDOWN:
@@ -420,7 +432,7 @@ class Studio:
                     if g.phase == "Tutorial" and g.step == 1:
                         self.success = True
                     self.mouse = e.button
-                    if e.button == 3:
+                    if e.button == 3 or pg.key.get_mods() & pg.KMOD_SHIFT:
                         g.i.begin_turn("mouse", pt)
                     else:
                         g.i.begin_drag("mouse", pt)
@@ -433,12 +445,13 @@ class Studio:
                     g.i.drag_to(tuple(b + (n - b) * gain for n, b in zip(pt, anchor)))
             elif e.type == pg.MOUSEBUTTONUP:
                 if self.mouse == e.button:
+                    turning = g.i.active.kind == "turn"
                     changed = g.i.end(now)
                     if changed and g.phase == "Tutorial":
-                        if (e.button == 1 and g.step in (2, 3)) or (
-                            e.button == 3 and g.step in (4, 5)
+                        if (not turning and g.step in (2, 3)) or (
+                            turning and g.step in (4, 5)
                         ):
-                            g.step = 3 if e.button == 1 else 5
+                            g.step = 5 if turning else 3
                             self.success = True
                     self.mouse = None
                 elif e.button == 1 and u.press and u.press == u.hit(pt):
@@ -483,7 +496,7 @@ class Studio:
                 g.palm.lost(now)
                 continue
             if (
-                r.gesture == Gesture.POINT
+                r.gesture in (Gesture.POINT, Gesture.PINCH)
                 and self.cursor
                 and (
                     self.ui.hit(self.cursor)
@@ -532,12 +545,17 @@ class Studio:
 
     def draw(self, now):
         g = self.g
+        if g.phase == "Preview" and g.index > 0:
+            g.advance_preview(now)
+            if g.phase == "Playing":
+                self.ui.press = self.ui.focus = None
+                if self.dialog or not self.focused:
+                    g.pause(now)
         self.errors = ()
         targets = []
         if g.phase == "Playing":
             current = g.update(now)
-            if g.phase != "Playing":
-                self.mouse = self.ui.press = self.ui.focus = None
+            self.live_accuracy = current.accuracy
         elif g.phase in ("Results", "Completion"):
             current = g.result
         else:
