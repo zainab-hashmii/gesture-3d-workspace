@@ -1,7 +1,5 @@
 # Lakeside Studio
 
-CS-337 HCI & Computer Graphics · Zainab Hashmi (CMS 501868)
-
 Rebuild a lakeside still life using one hand, a mouse or the keyboard. The main application is **demo_gesture_workspace.py** at the repository root. Earlier standalone demos are documented below.
 
 ![Level 1 in play](docs/screenshots/studio-level1.png)
