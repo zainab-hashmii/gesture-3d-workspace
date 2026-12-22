@@ -45,6 +45,59 @@ def pose(label, *, side="Right", size=0.1, x=0.5, gap=None, turn=0.0):
 
 
 class RecognitionTests(unittest.TestCase):
+    def test_deliberate_pinch_precedes_fist_with_folded_other_fingers(self):
+        tracker=GestureRecognizer(stable_frames=3,screen_pinch=True)
+        for n in range(3):
+            result=tracker.update((pose(Gesture.PINCH,gap=.1),),n)
+            self.assertEqual(result.candidate,Gesture.PINCH)
+            self.assertNotEqual(result.gesture,Gesture.FIST)
+        self.assertEqual(result.gesture,Gesture.PINCH)
+
+    def test_v_pose_is_distinct_from_point_pinch_and_fist(self):
+        # The legacy tracker reports RESET for a separated two-finger V.
+        tracker=GestureRecognizer(stable_frames=3,screen_pinch=True,pinch_enter=.38,pinch_exit=.66)
+        for label in (Gesture.POINT,Gesture.PINCH,Gesture.SPREAD,Gesture.RESET,Gesture.FIST):
+            for i in range(3):
+                r=tracker.update((pose(label),),i)
+                if i<2:
+                    self.assertFalse(r.activated)
+            self.assertEqual(r.gesture,label)
+
+    def test_fist_directions_mirrored_and_aspect_corrected(self):
+        for side in ("Left","Right"):
+            for degrees in (35,-35):
+                angles=[]
+                for turn in (np.pi,np.pi+np.radians(degrees)):
+                    pts=np.array(pose(Gesture.FIST,side=side,turn=turn).landmarks)
+                    pts[:,1]=.5+(pts[:,1]-.5)/.5625
+                    r=GestureRecognizer(stable_frames=1,screen_pinch=True).update(
+                        (Hand(tuple(map(tuple,pts)),side),),1,aspect=.5625)
+                    self.assertEqual(r.gesture,Gesture.FIST)
+                    angles.append(r.palm_angle)
+                self.assertAlmostEqual((angles[1]-angles[0]+180)%360-180,degrees)
+
+    def test_pinch_rotation_sign_on_both_hands(self):
+        for side in ("Left", "Right"):
+            for degrees in (-30, 30):
+                angles = []
+                for turn in (np.pi, np.pi + np.radians(degrees)):
+                    hand = pose(Gesture.PINCH, side=side, turn=turn)
+                    points = np.array(hand.landmarks)
+                    points[:, 1] = .5 + (points[:, 1] - .5) / .5625
+                    result = GestureRecognizer(stable_frames=1, screen_pinch=True).update(
+                        (Hand(tuple(map(tuple, points)), side),), 1, aspect=.5625)
+                    self.assertEqual(result.gesture, Gesture.PINCH)
+                    angles.append(result.palm_angle)
+                self.assertAlmostEqual((angles[1] - angles[0] + 180) % 360 - 180, degrees)
+
+    def test_edge_on_pinch_has_no_angle(self):
+        points = np.array(pose(Gesture.PINCH).landmarks)
+        points[:, 0] = .5 + (points[:, 0] - .5) * .05
+        result = GestureRecognizer(stable_frames=1, screen_pinch=True).update(
+            (Hand(tuple(map(tuple, points))),), 1)
+        self.assertEqual(result.gesture, Gesture.PINCH)
+        self.assertIsNone(result.palm_angle)
+
     def test_mirrored_anticlockwise_tilt_in_wide_frame(self):
         angles = []
         for turn in (np.pi, np.pi + np.pi/6):

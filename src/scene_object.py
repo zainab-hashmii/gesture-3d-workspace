@@ -9,7 +9,7 @@ from numpy.typing import ArrayLike, NDArray
 from .transformations import model_matrix, scaling_matrix, vector3
 
 ObjectId = str | int
-Shape = Literal["cube", "sphere", "pyramid"]
+Shape = Literal["cube", "sphere", "pyramid", "airplane", "house", "lamp"]
 
 
 @dataclass(eq=False)
@@ -24,8 +24,8 @@ class SceneObject:
     _original: tuple[NDArray[np.float64], NDArray[np.float64], float] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        if self.shape not in ("cube", "sphere", "pyramid"):
-            raise ValueError("Expected a cube, sphere or pyramid.")
+        if self.shape not in ("cube", "sphere", "pyramid", "airplane", "house", "lamp"):
+            raise ValueError("Unsupported model shape.")
         scaling_matrix(self.scale)
         self.position = vector3(self.position)
         self.rotation = vector3(self.rotation)

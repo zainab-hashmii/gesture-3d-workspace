@@ -1,88 +1,52 @@
-# Test results
+# Verification on Windows · 22 December 2026
 
-Date: 2026-12-18. Machine: Windows 11 Pro laptop, built-in webcam (index 0), Python 3.12.7
-in `.venv`. Branch `feature/camera-reliability-and-precision`.
+Python 3.12.7, pygame 2.6.1, SDL 2.28.4, OpenCV 5.1.0, desktop OpenGL. All commands run from the repository root using the existing environment.
 
-**PASS** = observed working in this run. **NOT VERIFIED** = not demonstrated on real
-hardware (unit tests may still cover the logic). Mocked tests prove state logic and cleanup
-only; they do not prove that a real camera or real gestures are reliable.
+~~~powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests
+.\.venv\Scripts\python.exe demo_gesture_workspace.py --no-camera --quit-after 2
+.\.venv\Scripts\python.exe tools\verify_studio.py
+~~~
 
-## Automated tests
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-| Run | Result |
-| --- | --- |
-| Baseline (`main` @ 241b592) | 59 tests, OK |
-| After changes | **106 tests, OK** (1.7 s) |
-
-Four baseline tests were updated because their contract changed on purpose:
-- Camera open now passes an explicit backend (`VideoCapture(3, CAP_DSHOW)`), and `auto`
-  tries two backends.
-- A camera must deliver warm-up frames before it counts as open, so the mocks now
-  supply frames.
-- A single dropped frame no longer ends a session (`max_failed_reads=1` keeps the
-  old test's meaning).
-- Snapping a turn on release now happens only when angle snap is switched on
-  (`angle_snap = 15`); the old hidden 30 deg snap is gone.
-
-New tests (47):
-
-| File | Covers |
-| --- | --- |
-| `tests/test_camera_controller.py` | off -> starting -> active -> off; no duplicate workers/handles; model-missing vs tracker vs open vs no-frames errors; lost frames mid-session; unexpected exceptions; retry and index change; cancel during start-up; stale messages ignored; atomic model download, with progress and cleanup on failure |
-| `tests/test_hand_tracking.py` (added) | auto backend tries DSHOW then MSMF and releases each; tracker failure never opens the camera; brief dropped frames tolerated |
-| `tests/test_interaction.py` | one drag = one history entry; undo/redo; new action clears redo; key bursts merge, pauses split; reset undoable; keys can't split a drag; cancel restores; anchored drag and precision gain; grid and angle snap; 350 + 20 = 10 deg wraparound; A anticlockwise / D clockwise; pinch drag follows the hand; pinch flicker debounced; tracking loss stops at once and needs a fresh grab; cancel disarms; no grabs over the HUD; fist hold time; challenge fist turn in both directions is one entry; One Euro filter jitter/convergence; letterbox mapping |
-| `tests/test_challenge_and_scenes.py` | angle wraparound and symmetry; exact answer = 100, small errors < 100, far = 0 (clamped); wrong column = 0 position points; direction wording; scrambled start <= 40 for 60 seeds; timer starts at reconstruction and freezes at submit; target data independent of the drawn target; retry keeps target; no hidden snap; save/load round trip, no temp files left, 13 malformed files rejected without touching the scene |
-
-## Camera diagnosis (real hardware)
+The baseline passed 129 tests. The revised suite passed 139. The desktop harness uses a temporary progress file and projects editable model centers into an actual OpenGL window. It sends mouse and keyboard events and runs a separate synthetic landmark sequence through the recognizer. Scores and elapsed times from that harness describe automated input.
 
 | Check | Result | Evidence |
 | --- | --- | --- |
-| App uses the project venv | PASS | Launcher calls `.venv\Scripts\python.exe`; probe printed that interpreter |
-| Original failure reproduced | PASS | Console: `RuntimeError: Hand Landmarker model missing or empty at ...models\hand_landmarker.task` |
-| Webcam hardware | PASS | `tools/camera_probe.py`: index 0 gives 5 valid 640x480 frames on DSHOW, MSMF and ANY; indices 1-2 do not exist |
-| Model download (official URL) | PASS | 7,819,105 bytes, valid zip bundle, progress 0% -> 100% |
-| Full session (model -> tracker -> camera -> frames) | PASS | `Camera 0 via DSHOW`; 51 frames in 3 s (about 17 fps including hand inference) |
-| Missing model now named correctly | PASS | `Camera error [model_missing]: Hand Landmarker model missing ...` |
+| Unit tests | PASS | 139 tests, zero failures |
+| Launch and shutdown | PASS | Timed launch of the root application |
+| Automatic controls | PASS | No transform tool buttons or tool selection state. Left drag moves and right drag turns |
+| Selection, movement, turn and release with synthetic landmarks | PASS | Projected point dwell selected the camera, pinch moved it, fist swept through +30° and −30°, and V slide turned with fixed position |
+| Pinch and fist precedence | PASS | Extended index contact with curled other fingers stays a pinch. Tucked fingertips overlapping inside a fist stay a fist |
+| Pose locking and loss | PASS | Synthetic cross-action noise, deliberate neutral transition, angle wrap, first frame anchoring, disarm on loss and one history entry per edit |
+| Mouse and keyboard fallback | PASS | Both levels solved by dragging. Keyboard rotation, Undo, Redo and Undo verified in the window |
+| Help and pause | PASS | All three pages opened during play, timer frozen. Closing returned to play. Tests also checked already-paused return and gesture isolation |
+| Tutorial | PASS | Manual Next, Back, Skip and Replay exercised in the app. Synthetic hand turns and sandbox isolation exercised by tests |
+| Window sizes, F11 and picking | PASS | 1366 × 768 and 1920 × 1080. F11 toggled and restored both sizes. Projected editable centers picked correctly after transitions |
+| New models and scoring | PASS | Independent airplane, house and lamp part sets. Level 1 scored 99.98% and Level 2 scored 99.95% in automated runs. Empty outline centers were unselectable |
+| Progress | PASS | Legacy Foundations unlock retained. Old Level 2 performances excluded. Confirmation and reset tested on a temporary file |
+| Consent and release | PASS | Not now left the worker off. Authorized Allow started camera 0 via DirectShow. Worker exited at the end |
+| Live hand detection and pinch displacement | PASS | Tracker received a hand and pinch movement reached 1.29 workspace units |
+| Live pointing dwell | NOT VERIFIED | No completed dwell in the live run |
+| Live fist rotation in both directions | FAIL | Observed offsets ranged from 0° to +4.69°. No translation during the detected turn. The run did not establish reliable two-way turns |
+| Live revised classifier and V slide | NOT VERIFIED | Added after the live check. Synthetic input passed. No second live run |
+| Hands-only challenge completion | NOT VERIFIED | Both levels were completed with mouse input |
 
-## GUI checks (real app, real webcam)
+## Live findings
 
-Screenshots were taken with the webcam preview hidden (`--no-preview` / **I**), so no webcam
-image was captured or stored.
+The first approved live check reached Active after 3.4 seconds. Six pinch releases and two rotation releases were observed. The trace measures app output, with no independent measurement of the user's wrist angle. A separate regression exposed folded index and thumb tips overlapping in projection. The classifier now compares the tip reach with the index joint before allowing an apparent pinch on a tucked hand. A distinct two-finger V and horizontal wrist slide offers another turn that does not depend on palm angle. The synthetic sweep confirms the math and routing only.
 
-| Check | Result | Notes |
-| --- | --- | --- |
-| Start app from launcher | PASS | `& '.\Start Lakeside Studio.cmd'` (also with `--no-preview` / `--no-camera`) |
-| Start camera | PASS | STARTING CAMERA shown while opening, then "Camera active: Camera 0 via DSHOW" |
-| Valid camera frames | PASS | Required by code (2 warm-up frames) and seen in probe and session runs |
-| Hand detection | PASS (uncontrolled) | HAND TRACKED badge and the hand cursor appeared while a hand was in view; NO HAND DETECTED shown when not. Not a scripted test. |
-| Select and move every object with gestures | NOT VERIFIED | Live hand input produced history entries "Move camera" (pinch) and "Tilt Camera" (fist). Mug and cactus were not observed, and these weren't controlled. **Needs the user.** |
-| Rotate clockwise and anticlockwise with a fist | NOT VERIFIED | Logic unit-tested both ways. **Needs the user.** Keyboard A (anticlockwise) PASS in the GUI; D unit-tested. |
-| Lose and reacquire tracking safely | NOT VERIFIED | Unit-tested (stop at once, fresh grab needed). **Needs the user.** |
-| Undo and redo an accidental manipulation | PASS | An accidental live-hand "Tilt Camera" was undone. Mouse drag: undo restored, redo re-applied. |
-| One drag = one undo step | PASS | 3 mouse drags -> Undo 3; 6 A presses -> 1 step |
-| Toggle precision and snapping | PASS | Status line shows PRECISION / GRID / 15 deg SNAP. Precision drag moved visibly less; grid arrow moves are 0.25-unit steps. |
-| Complete a challenge and inspect feedback | PASS | Mouse/keyboard: Accuracy 66/100, Time 24.3 s, per-object points, errors and suggestions; directions checked against the two panels (`docs/screenshots/results-feedback.png`) |
-| Retry same layout | PASS | Same target, attempt counter, history cleared |
-| Camera stop/restart | PASS | Stop button -> CAMERA OFF. Another process then opened camera 0 and got frames (handle released). K cycled 1, 2, 3 (errors) and back to 0 -> active again. |
-| Camera error message | PASS | Index 1: "Camera could not be opened ... no device answered (tried DSHOW, MSMF)" with Retry / Cam K |
-| Esc cancel during a live mouse drag | NOT VERIFIED | The automation tool cannot press a key while holding the mouse button; unit-tested |
-| Save / load | PASS | Ctrl+S wrote `saves/free_play_scene.json`; T reset; Ctrl+O restored the layout |
-| Resize | PASS | Drag-resize and maximize keep the artwork letterboxed; clicking still selects the right object. Once, the first click right after a drag-resize was ignored; the second worked. |
-| Close cleanly | PASS | Esc / window close -> `Camera released (worker alive: False)`, no Python process left |
-| Fallback without the camera | PASS | `--no-camera`: full challenge with mouse and keyboard |
+The camera was released. No webcam footage was saved or uploaded. The PNG files are application framebuffers from camera-off runs.
 
-## Observed usability issue (fixed)
+## Automatic completion
 
-During live testing, a hand resting in view entered a fist pose and tilted the selected object
-several times without any intention. Fist and spread now have to be held about 0.3 s
-(`DWELL_FRAMES = 5`) before they act. Point-select and pinch still react immediately. This
-is a reasoned change, not a user-tested one.
+PASS — Partial alignment, interrupted alignment, preview, tutorial and pause did not win. One sustained pass froze the timer and edit, saved once, and stayed frozen across repeated checks. Replay and level changes cleared the hold and animation. The camera-off desktop harness completed both levels with mouse input, waited through the overlay, inspected each scene and exercised Continue and Replay.
 
-## Not measured
+[Foundations celebration](screenshots/studio-celebration1.png) · [Final celebration](screenshots/studio-celebration2.png)
 
-No usability study, completion-time study, accuracy study or frame-time profiling was done.
-The 17 fps figure is a single 3-second count on this laptop.
+## Captures
+
+[Gesture cards](screenshots/studio-help0.png) · [Mouse and keyboard](screenshots/studio-help1.png) · [How to play](screenshots/studio-help2.png) · [Tutorial](screenshots/studio-tutorial.png)
+
+[Fullscreen](screenshots/studio-fullscreen.png) · [Consent](screenshots/studio-consent.png) · [Pause](screenshots/studio-paused.png) · [Mouse rotation](screenshots/studio-rotation.png)
+
+[Foundations](screenshots/studio-level1.png) · [Level 1 results](screenshots/studio-results1.png) · [Level 2 preview](screenshots/studio-preview2.png) · [Level 2 targets](screenshots/studio-level2.png) · [Aligned models](screenshots/studio-aligned2.png) · [Completion](screenshots/studio-completion.png)

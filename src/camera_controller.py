@@ -97,7 +97,11 @@ class CameraController:
         self.start()
         return "started"
 
-    shutdown = stop
+    def shutdown(self):
+        self.stop()
+        if self.worker_alive:
+            self._thread.join()  # let the in-flight native call return and close its session
+
 
     # ---- render-loop side ---------------------------------------------
     def poll(self) -> list[CameraFrame]:
@@ -131,7 +135,13 @@ class CameraController:
             self._queue.put((generation, kind, payload))
 
         try:
-            session = self.session_factory(index, backend, lambda text: post("progress", text))
+            def progress(text):
+                if stop.is_set():
+                    raise InterruptedError("Camera startup cancelled")
+                post("progress",text)
+            if stop.is_set():
+                return
+            session = self.session_factory(index, backend, progress)
             with session:
                 if stop.is_set():
                     return
@@ -150,6 +160,9 @@ class CameraController:
                     if self.preview_enabled and self.make_preview and output.frame is not None:
                         preview = self.make_preview(output.frame, output.result)
                     post("frame", CameraFrame(output.result, preview))
+        except InterruptedError:
+            if not stop.is_set():
+                post("error",("open","Camera interrupted","Retry camera"))
         except CameraError as exc:
             post("error", (exc.kind, exc.title, str(exc)))
         except Exception as exc:  # never let the worker die silently

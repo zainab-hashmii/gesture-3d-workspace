@@ -4,6 +4,7 @@ from random import Random
 from OpenGL.GL import *
 from OpenGL.GLU import *
 from .shapes import draw_cube
+from .miniatures import PARTS
 
 
 def color(hexcode):
@@ -234,6 +235,12 @@ def compile_scene(colors=(), previous=None):
         lists[name] = glGenLists(1)
         glNewList(lists[name],GL_COMPILE)
         draw()
+        glEndList()
+    for key,parts in PARTS.items():
+        lists[key] = glGenLists(1)
+        glNewList(lists[key],GL_COMPILE)
+        for tint,center,size,kind,angle in parts:
+            part(tint,center,tuple(v/2 for v in size) if kind=="ball" else size,kind,angle)
         glEndList()
     gluDeleteQuadric(quad)
     return lists
