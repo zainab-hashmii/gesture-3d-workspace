@@ -17,6 +17,8 @@ class SessionTests(unittest.TestCase):
         self.a = a = Studio.__new__(Studio)
         a.g = Game(Path(tmp.name) / "progress.json")
         a.cam = Mock(state=OFF, index=0)
+        a.audio = Mock()
+        a.inspect = False
         a.ui = Mock(buttons={}, press=None)
         a.no_camera = a.consent = a.resume_after_dialog = False
         a.saved_game = a.mouse = a.dialog = a.pending_index = None
@@ -43,12 +45,19 @@ class SessionTests(unittest.TestCase):
             obj.rotation[2] = target.z_angle
         g.update(18)
         a.act("submit", 19)
+        a.audio.celebrate.assert_called_once_with(0)
         self.assertEqual(a.ui.focus, "continue")
         self.assertTrue(g.result.passed)
         self.assertTrue(g.unlocked)
         a.ui.buttons["continue"] = True
         self.key(pg.K_RETURN)
         self.assertEqual((g.phase, g.index), ("Preview", 1))
+
+    def test_no_celebration_on_miss_and_mute_shortcut(self):
+        self.a.act("submit", 10)
+        self.a.audio.celebrate.assert_not_called()
+        self.key(pg.K_m)
+        self.a.audio.toggle.assert_called_once()
 
     def test_all_start_routes(self):
         a = self.a

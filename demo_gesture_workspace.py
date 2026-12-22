@@ -16,6 +16,7 @@ from pygame._sdl2 import Window
 from src.scene_io import DEFAULT_PATH, SceneFileError, load_scene, save_scene
 from src.studio_game import V_TURN, Game, START, NAMES
 from src.studio_ui import Interface
+from src.studio_audio import StudioAudio
 from src.studio_view import View, VIEW, W, H
 
 
@@ -23,7 +24,7 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description="GestureQuest 3D")
     p.add_argument("--camera", type=int, default=0)
     p.add_argument("--backend", choices=("auto", "dshow", "msmf", "any"), default="auto")
-    for flag in ("no-camera", "no-preview", "no-download"):
+    for flag in ("no-camera", "no-preview", "no-download", "no-audio"):
         p.add_argument("--" + flag, action="store_true")
     p.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     p.add_argument("--quit-after", type=float)
@@ -78,6 +79,7 @@ class Studio:
 
         self.cam = CameraController(session, index=args.camera, backend=args.backend)
         self.cam.preview_enabled = False
+        self.audio = StudioAudio(enabled=not args.no_audio)
 
     def toggle_screen(self, now):
         self.cancel(now)
@@ -168,6 +170,9 @@ class Studio:
             self.g.pause(now)
 
     def act(self, k, now):
+        if k == "sound":
+            self.audio.toggle()
+            return
         if self.dialog == "Quit":
             self.quit_action(k, now)
             return
@@ -266,7 +271,9 @@ class Studio:
         elif k == "retry":
             g.preview(g.index)
         elif k == "submit":
-            g.submit(now)
+            result = g.submit(now)
+            if result and result.passed:
+                self.audio.celebrate(g.index)
         elif k == "continue" and g.phase == "Results" and g.result:
             g.preview(g.index + 1)
         elif k == "inspect":
@@ -322,6 +329,10 @@ class Studio:
         k = pg.key.name(e.key)
         g, u = self.g, self.ui
         ctrl = e.mod & pg.KMOD_CTRL
+        if k == "m" and not ctrl:
+            if not getattr(e, "repeat", False):
+                self.audio.toggle()
+            return
         if k == "f11":
             self.toggle_screen(now)
             return
@@ -551,6 +562,7 @@ class Studio:
                 self.ui.press = self.ui.focus = None
                 if self.dialog or not self.focused:
                     g.pause(now)
+        self.audio.update(g.phase)
         self.errors = ()
         targets = []
         if g.phase == "Playing":

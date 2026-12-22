@@ -22,7 +22,7 @@ from demo_gesture_workspace import Studio, Game, parse_args
 def verify():
     with tempfile.TemporaryDirectory() as temp:
         g = Game(Path(temp) / "qa.json")
-        a = Studio(parse_args(["--no-camera"]), g, (1366, 768))
+        a = Studio(parse_args(["--no-camera", "--no-audio"]), g, (1366, 768))
 
         def draw(name=None):
             pg.event.pump()
@@ -105,6 +105,13 @@ def verify():
         try:
             assert pg.display.get_caption()[0] == "GestureQuest 3D"
             draw("welcome")
+            if pg.mixer.get_init() and pg.mixer.get_num_channels() >= 3:
+                assert a.audio.available and not a.audio.enabled
+                with patch.object(a.audio, "music"):
+                    click("sound")
+                    assert a.audio.enabled
+                    a.key(pg.event.Event(pg.KEYDOWN, key=pg.K_m, mod=0), time.monotonic())
+                    assert not a.audio.enabled
             click("learn")
             click("camera")
             assert a.dialog == "Consent" and not a.cam.worker_alive

@@ -2,6 +2,8 @@
 
 **Move. Rotate. Match.**
 
+**Sound** — Press M or click the Sound button to mute or restore the soundtrack. Start with `--no-audio` for a silent launch. Music softens during study and pause. Passing a level plays a chime and a spoken celebration. The original instrumental loop, chime and Windows Zira voice clips are bundled in `assets/audio` for offline playback. No microphone is required.
+
 **Laptop touchpad** — Tap a prop, then tap +15° or -15° under Selection to turn it anticlockwise or clockwise. Use +1° and -1° for small corrections. For continuous rotation, hold Shift before starting a normal left drag on the prop and drag sideways. A normal drag without Shift moves the prop.
 
 Hover over a prop and scroll up to turn anticlockwise or down to turn clockwise (15° per notch). Hold Shift while scrolling for 1° steps. Over empty workspace the wheel turns the selected prop. Right-drag horizontally for continuous rotation.

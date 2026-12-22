@@ -109,6 +109,7 @@ class Interface:
             b("quit", "Quit game", W - 329, 9, 132)
         b("levels", "Level Select", 295, 9, 145, p == "Level Select")
         b("free", "Free Play", 450, 9, 130, p == "Free Play")
+        b("sound", a.audio.label, 590, 9, 135, enabled=a.audio.available)
         b("undo", "Undo", 735, 9, 92, False, edit and g.history.can_undo)
         b("redo", "Redo", 837, 9, 92, False, edit and g.history.can_redo)
         if p == "Free Play":
@@ -469,6 +470,7 @@ class Interface:
             action("learn", "Learn gestures", 405, True)
             action("levels", "Use mouse instead", 463)
             action("free", "Free Play", 521)
+            action("sound", a.audio.label, 579, enabled=a.audio.available)
         elif p == "Level Select":
             line("Choose a level", 174, 28)
             first = g.page * g.PAGE_SIZE
@@ -544,6 +546,7 @@ class Interface:
         self.box((x, y, 640, 201), INK, LILAC)
         a.popover = pg.Rect(x, y, 640, 201)
         allowed = {
+            "sound",
             "camera",
             "help",
             "undo",
